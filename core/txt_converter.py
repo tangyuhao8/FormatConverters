@@ -14,6 +14,14 @@ FormatConverters Studio v2.0 — 文本转 Markdown 转换器模块
 
 from pathlib import Path
 from typing import Tuple
+import re
+
+# 智能匹配章节标题的正则表达式，兼容中文（第一章、第一回等）及英文（Chapter 1, Section 2 等）
+HEADER_RE = re.compile(
+    r'^\s*(第[一二三四五六七八九十百千万零\d]+[章节回折卷集幕篇分]|\bChapter\s*\d+|\b[Ss]ection\s*\d+)\s*(.*)$',
+    re.IGNORECASE
+)
+
 
 
 def read_text_with_encoding(file_path: Path) -> Tuple[str, str]:
@@ -64,7 +72,7 @@ def read_text_with_encoding(file_path: Path) -> Tuple[str, str]:
         return f_in.read(), "utf-8（替代模式）"
 
 
-def convert_txt_to_md(text: str, mode: int) -> str:
+def convert_txt_to_md(text: str, mode: int, auto_headers: bool = False) -> str:
     """根据指定模式将纯文本转换为 Markdown 格式。
 
     三种模式：
@@ -78,6 +86,7 @@ def convert_txt_to_md(text: str, mode: int) -> str:
     Args:
         text: 原始纯文本内容。
         mode: 转换模式（1、2 或 3）。
+        auto_headers: 是否开启智能章节标题识别并转换为 Markdown 标题。
 
     Returns:
         转换后的 Markdown 格式文本。
@@ -89,7 +98,13 @@ def convert_txt_to_md(text: str, mode: int) -> str:
     elif mode == 2:
         # 行尾追加双空格以保留换行
         lines = text.splitlines()
-        formatted_lines = [line + "  " for line in lines]
+        formatted_lines = []
+        for line in lines:
+            line_stripped = line.strip()
+            # 开启标题匹配 且 不是以 # 开头
+            if auto_headers and not line_stripped.startswith('#') and HEADER_RE.match(line_stripped):
+                line = "## " + line_stripped
+            formatted_lines.append(line + "  ")
         return "\n".join(formatted_lines)
 
     elif mode == 3:
@@ -106,6 +121,9 @@ def convert_txt_to_md(text: str, mode: int) -> str:
                 if line.strip()
             )
             if merged:
+                # 开启标题匹配 且 不是以 # 开头
+                if auto_headers and not merged.startswith('#') and HEADER_RE.match(merged):
+                    merged = "## " + merged
                 processed.append(merged)
 
         return "\n\n".join(processed)
@@ -115,7 +133,7 @@ def convert_txt_to_md(text: str, mode: int) -> str:
 
 
 def preview_conversion(file_path: Path, mode: int,
-                       max_lines: int = 15) -> Tuple[str, str]:
+                       max_lines: int = 15, auto_headers: bool = False) -> Tuple[str, str]:
     """预览转换结果，返回前若干行及编码信息。
 
     读取文件并应用指定转换模式，截取前 max_lines 行作为预览，
@@ -125,12 +143,13 @@ def preview_conversion(file_path: Path, mode: int,
         file_path: 文本文件的路径。
         mode: 转换模式（1、2 或 3）。
         max_lines: 预览的最大行数（默认 15 行）。
+        auto_headers: 是否开启智能章节标题识别。
 
     Returns:
         元组 (转换后的前若干行文本字符串, 编码名称)。
     """
     content, encoding = read_text_with_encoding(file_path)
-    converted = convert_txt_to_md(content, mode)
+    converted = convert_txt_to_md(content, mode, auto_headers=auto_headers)
 
     lines = converted.splitlines()
     total_lines = len(lines)
@@ -143,16 +162,18 @@ def preview_conversion(file_path: Path, mode: int,
     return preview_text, encoding
 
 
-def convert_file(src_path: Path, dest_path: Path, mode: int) -> None:
+def convert_file(src_path: Path, dest_path: Path, mode: int, auto_headers: bool = False) -> None:
     """读取文本文件，转换为 Markdown，并以 UTF-8 编码写入目标文件。
 
     Args:
         src_path: 源文本文件路径。
         dest_path: 目标 Markdown 文件路径。
         mode: 转换模式（1、2 或 3）。
+        auto_headers: 是否开启智能章节标题识别。
     """
     content, _ = read_text_with_encoding(src_path)
-    converted = convert_txt_to_md(content, mode)
+    converted = convert_txt_to_md(content, mode, auto_headers=auto_headers)
     with open(dest_path, "w", encoding="utf-8") as f:
         f.write(converted)
+
 

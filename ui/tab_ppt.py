@@ -105,6 +105,12 @@ class PPTTab(ttk.Frame):
         scrollbar.pack(side='right', fill='y')
         self.listbox.config(yscrollcommand=scrollbar.set)
 
+        # 绑定键盘和鼠标事件进行交互优化
+        self.listbox.bind('<Delete>', self._on_delete_key)
+        self.listbox.bind('<BackSpace>', self._on_delete_key)
+        self.listbox.bind('<Double-1>', self._on_double_click)
+        self.listbox.bind('<Button-3>', self._on_right_click)
+
         # 拖放支持
         if self._dnd_available:
             try:
@@ -368,3 +374,101 @@ class PPTTab(ttk.Frame):
             self._log('本次未生成新的 PDF 文件')
             return
         select_files_in_explorer(self.generated_pdfs, log_cb=self._log)
+
+    # ──────────────────────────────────────────────────────────
+    #  右键菜单与快捷键事件处理
+    # ──────────────────────────────────────────────────────────
+
+    def _on_delete_key(self, _event=None) -> None:
+        """从列表中删除当前选中的文件项。"""
+        selected_indices = self.listbox.curselection()
+        if not selected_indices:
+            return
+
+        # 倒序删除以避免索引漂移
+        removed = 0
+        for idx in sorted(selected_indices, reverse=True):
+            file_path = Path(self.listbox.get(idx))
+            if file_path in self.selected_files:
+                self.selected_files.remove(file_path)
+            # 同时也清除缓存的目标 PDF 状态
+            out_pdf_str = str(file_path.with_suffix('.pdf'))
+            if out_pdf_str in self.generated_pdfs:
+                self.generated_pdfs.remove(out_pdf_str)
+            self.listbox.delete(idx)
+            removed += 1
+
+        self._update_button_states()
+        self.label_status.config(
+            text=self._make_status_text(len(self.selected_files)),
+        )
+        self._log(f'已从列表中移除 {removed} 个文件')
+
+    def _on_double_click(self, _event=None) -> None:
+        """双击列表项打开文件：若对应的 PDF 已存在则直接打开 PDF，否则打开源文件。"""
+        selected_indices = self.listbox.curselection()
+        if not selected_indices:
+            return
+        idx = selected_indices[-1]
+        file_path = Path(self.listbox.get(idx))
+
+        # 检查是否已转换出 PDF
+        out_pdf = file_path.with_suffix('.pdf')
+        target_path = out_pdf if out_pdf.is_file() else file_path
+
+        if target_path.exists():
+            try:
+                os.startfile(str(target_path))
+                self._log(f'已打开：{target_path.name}')
+            except Exception as e:
+                self._log(f'打开文件失败：{target_path.name} -> {e}')
+        else:
+            self._log(f'文件不存在：{target_path}')
+
+    def _on_locate_in_explorer(self) -> None:
+        """在 Windows 资源管理器中选中并高亮该文件。"""
+        selected_indices = self.listbox.curselection()
+        if not selected_indices:
+            return
+        idx = selected_indices[-1]
+        file_path = Path(self.listbox.get(idx))
+
+        if file_path.is_file():
+            import subprocess
+            try:
+                subprocess.Popen(["explorer", "/select,", str(file_path)])
+                self._log(f'已在资源管理器中定位：{file_path.name}')
+            except Exception as e:
+                self._log(f'定位失败：{file_path.name} -> {e}')
+
+    def _on_right_click(self, event) -> None:
+        """处理右键点击，弹出上下文菜单。"""
+        clicked_idx = self.listbox.nearest(event.y)
+        bbox = self.listbox.bbox(clicked_idx)
+        if bbox:
+            if bbox[1] <= event.y <= bbox[1] + bbox[3]:
+                cur_sel = self.listbox.curselection()
+                if clicked_idx not in cur_sel:
+                    self.listbox.selection_clear(0, 'end')
+                    self.listbox.selection_set(clicked_idx)
+                    self.listbox.activate(clicked_idx)
+
+        # 构建右键菜单
+        menu = tk.Menu(self, tearoff=0, bg=COLORS['bg_card'], fg=COLORS['text'],
+                       activebackground=COLORS['accent'], activeforeground=COLORS['text_bright'])
+
+        has_selection = bool(self.listbox.curselection())
+
+        if has_selection:
+            menu.add_command(label="打开/查看文件 (双击)", command=self._on_double_click)
+            menu.add_command(label="在资源管理器中定位", command=self._on_locate_in_explorer)
+            menu.add_separator()
+            menu.add_command(label="删除所选文件 (Delete)", command=self._on_delete_key)
+
+        menu.add_command(label="清空列表", command=self._on_clear, state='normal' if self.selected_files else 'disabled')
+
+        try:
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            menu.grab_release()
+

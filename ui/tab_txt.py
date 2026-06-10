@@ -78,18 +78,26 @@ class TxtTab(ttk.Frame):
 
         ttk.Radiobutton(
             frm_toolbar, text='直接复制',
-            variable=self.format_mode, value=1,
+            variable=self.format_mode, value=1, command=self._on_format_option_changed,
         ).pack(side='left', padx=3)
 
         ttk.Radiobutton(
             frm_toolbar, text='保留换行',
-            variable=self.format_mode, value=2,
+            variable=self.format_mode, value=2, command=self._on_format_option_changed,
         ).pack(side='left', padx=3)
 
         ttk.Radiobutton(
             frm_toolbar, text='合并段内换行',
-            variable=self.format_mode, value=3,
+            variable=self.format_mode, value=3, command=self._on_format_option_changed,
         ).pack(side='left', padx=3)
+
+        # 新增：智能章节识别选项
+        self.auto_headers = tk.BooleanVar(value=True)
+        self.chk_headers = ttk.Checkbutton(
+            frm_toolbar, text='识别章节标题',
+            variable=self.auto_headers, command=self._on_format_option_changed,
+        )
+        self.chk_headers.pack(side='left', padx=(8, 3))
 
         # 完成后动作
         sep2 = ttk.Separator(frm_toolbar, orient='vertical')
@@ -136,6 +144,12 @@ class TxtTab(ttk.Frame):
 
         # 列表选中事件 → 更新预览
         self.listbox.bind('<<ListboxSelect>>', self._on_listbox_select)
+
+        # 绑定键盘和鼠标事件进行交互优化
+        self.listbox.bind('<Delete>', self._on_delete_key)
+        self.listbox.bind('<BackSpace>', self._on_delete_key)
+        self.listbox.bind('<Double-1>', self._on_double_click)
+        self.listbox.bind('<Button-3>', self._on_right_click)
 
         # 拖放支持
         if self._dnd_available:
@@ -361,6 +375,7 @@ class TxtTab(ttk.Frame):
             mode = self.format_mode.get()
             preview_text, encoding = preview_conversion(
                 filepath, mode=mode, max_lines=PREVIEW_MAX_LINES,
+                auto_headers=self.auto_headers.get(),
             )
         except ImportError:
             # core.txt_converter 尚不可用时的内联预览
@@ -479,7 +494,7 @@ class TxtTab(ttk.Frame):
 
                     try:
                         from core.txt_converter import convert_file
-                        convert_file(f, out_md, mode=fmt_mode)
+                        convert_file(f, out_md, mode=fmt_mode, auto_headers=self.auto_headers.get())
                         encoding_info = ''
                     except ImportError:
                         # 内联转换（当 core.txt_converter 不可用时）
@@ -607,3 +622,116 @@ class TxtTab(ttk.Frame):
             self._log('本次未生成新的 Markdown 文件')
             return
         select_files_in_explorer(self.generated_files, log_cb=self._log)
+
+    # ──────────────────────────────────────────────────────────
+    #  右键菜单、快捷键事件与实时联动处理
+    # ──────────────────────────────────────────────────────────
+
+    def _on_format_option_changed(self) -> None:
+        """格式选项（模式、章节识别）改变时，如果列表有选中项，则刷新预览。"""
+        # 模式1（直接复制）下禁用“识别章节标题”复选框，因为不需要重排
+        if self.format_mode.get() == 1:
+            self.chk_headers.config(state='disabled')
+        else:
+            self.chk_headers.config(state='normal')
+
+        sel = self.listbox.curselection()
+        if sel:
+            idx = sel[-1]
+            filepath = Path(self.listbox.get(idx))
+            if filepath.is_file():
+                self._update_preview(filepath)
+
+    def _on_delete_key(self, _event=None) -> None:
+        """从列表中删除当前选中的文件项。"""
+        selected_indices = self.listbox.curselection()
+        if not selected_indices:
+            return
+
+        # 倒序删除以避免索引漂移
+        removed = 0
+        for idx in sorted(selected_indices, reverse=True):
+            file_path = Path(self.listbox.get(idx))
+            if file_path in self.selected_files:
+                self.selected_files.remove(file_path)
+            # 同时也清除缓存的目标 Markdown 状态
+            out_md_str = str(file_path.with_suffix('.md'))
+            if out_md_str in self.generated_files:
+                self.generated_files.remove(out_md_str)
+            self.listbox.delete(idx)
+            removed += 1
+
+        self._update_button_states()
+        self.label_status.config(
+            text=self._make_status_text(len(self.selected_files)),
+        )
+        self._clear_preview()
+        self._log(f'已从列表中移除 {removed} 个文件')
+
+    def _on_double_click(self, _event=None) -> None:
+        """双击列表项打开文件：若对应的 Markdown 已存在则直接打开，否则打开源文本。"""
+        selected_indices = self.listbox.curselection()
+        if not selected_indices:
+            return
+        idx = selected_indices[-1]
+        file_path = Path(self.listbox.get(idx))
+
+        # 检查是否已转换出 Markdown
+        out_md = file_path.with_suffix('.md')
+        target_path = out_md if out_md.is_file() else file_path
+
+        if target_path.exists():
+            try:
+                os.startfile(str(target_path))
+                self._log(f'已打开：{target_path.name}')
+            except Exception as e:
+                self._log(f'打开文件失败：{target_path.name} -> {e}')
+        else:
+            self._log(f'文件不存在：{target_path}')
+
+    def _on_locate_in_explorer(self) -> None:
+        """在 Windows 资源管理器中选中并高亮该文件。"""
+        selected_indices = self.listbox.curselection()
+        if not selected_indices:
+            return
+        idx = selected_indices[-1]
+        file_path = Path(self.listbox.get(idx))
+
+        if file_path.is_file():
+            import subprocess
+            try:
+                subprocess.Popen(["explorer", "/select,", str(file_path)])
+                self._log(f'已在资源管理器中定位：{file_path.name}')
+            except Exception as e:
+                self._log(f'定位失败：{file_path.name} -> {e}')
+
+    def _on_right_click(self, event) -> None:
+        """处理右键点击，弹出上下文菜单。"""
+        clicked_idx = self.listbox.nearest(event.y)
+        bbox = self.listbox.bbox(clicked_idx)
+        if bbox:
+            if bbox[1] <= event.y <= bbox[1] + bbox[3]:
+                cur_sel = self.listbox.curselection()
+                if clicked_idx not in cur_sel:
+                    self.listbox.selection_clear(0, 'end')
+                    self.listbox.selection_set(clicked_idx)
+                    self.listbox.activate(clicked_idx)
+
+        # 构建右键菜单
+        menu = tk.Menu(self, tearoff=0, bg=COLORS['bg_card'], fg=COLORS['text'],
+                       activebackground=COLORS['accent'], activeforeground=COLORS['text_bright'])
+
+        has_selection = bool(self.listbox.curselection())
+
+        if has_selection:
+            menu.add_command(label="打开/查看文件 (双击)", command=self._on_double_click)
+            menu.add_command(label="在资源管理器中定位", command=self._on_locate_in_explorer)
+            menu.add_separator()
+            menu.add_command(label="删除所选文件 (Delete)", command=self._on_delete_key)
+
+        menu.add_command(label="清空列表", command=self._on_clear, state='normal' if self.selected_files else 'disabled')
+
+        try:
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            menu.grab_release()
