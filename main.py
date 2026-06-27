@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-FormatConverters Studio v2.0 — 统一桌面转换套件主程序入口
+FormatConverters Studio v3.0 — 统一桌面转换套件主程序入口
 
-整合了 Word 转 PDF、PPT 转 PDF、TXT 转 Markdown 等工具，
-采用现代深色主题界面，支持拖放输入、多线程转换以及资源管理器联动。
+整合了 Word 转 PDF、PPT 转 PDF、Excel 转 PDF、TXT 转 Markdown 等全套工具，
+采用现代深色主题界面，支持拖放输入、自定义输出路径、多线程转换与资源管理器联动。
 """
 
 import sys
@@ -21,6 +21,7 @@ except ImportError:
 from ui.theme import apply_dark_theme
 from ui.tab_word import WordTab
 from ui.tab_ppt import PPTTab
+from ui.tab_excel import ExcelTab
 from ui.tab_txt import TxtTab
 
 
@@ -31,13 +32,13 @@ def main():
     else:
         root = tk.Tk()
 
-    root.title("FormatConverters Studio v2.0")
+    root.title("FormatConverters Studio v3.0")
     
-    # 设置主窗口大小与最小尺寸
-    window_width = 800
-    window_height = 680
+    # 设置主窗口大小与最小尺寸（响应用户诉求：增大初始弹出的窗口尺寸）
+    window_width = 1000
+    window_height = 720
     root.geometry(f"{window_width}x{window_height}")
-    root.minsize(720, 580)
+    root.minsize(860, 600)
 
     # 居中显示窗口
     try:
@@ -59,7 +60,7 @@ def main():
     lbl_title = ttk.Label(frm_header, text="FormatConverters Studio", style='Title.TLabel')
     lbl_title.pack(side='left')
     
-    lbl_version = ttk.Label(frm_header, text="v2.0", style='Dim.TLabel')
+    lbl_version = ttk.Label(frm_header, text="v3.0 全能版", style='Dim.TLabel')
     lbl_version.pack(side='left', padx=8, pady=(6, 0))
 
     # 4. 创建选项卡管理器
@@ -69,10 +70,12 @@ def main():
     # 5. 加载各个功能标签页
     tab_word = WordTab(notebook, dnd_available=HAS_DND)
     tab_ppt = PPTTab(notebook, dnd_available=HAS_DND)
+    tab_excel = ExcelTab(notebook, dnd_available=HAS_DND)
     tab_txt = TxtTab(notebook, dnd_available=HAS_DND)
 
     notebook.add(tab_word, text=" Word 转换 ")
     notebook.add(tab_ppt, text=" PPT 转换 ")
+    notebook.add(tab_excel, text=" Excel 转换 ")
     notebook.add(tab_txt, text=" TXT 整理 ")
 
     # 6. 开启主循环
