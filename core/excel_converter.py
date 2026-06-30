@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-FormatConverters Studio — Excel COM 转换器模块
+FormatConverters Studio v4.0 — Excel COM 转换器模块
 
 通过 Microsoft Excel COM 自动化将 .xlsx / .xls 文件导出为 PDF。
 支持智能挂接/分离逻辑：
 - 优先挂接到用户已打开的 Excel 实例（不影响用户正在编辑的工作簿）；
 - 若无已有实例，则启动新的隐藏 Excel 进程（转换结束后自动关闭）。
+
+v4.0 新增：
+- 单文件转换失败自动重试（最多 2 次）
 
 依赖：
 - Windows 操作系统
@@ -14,6 +17,7 @@ FormatConverters Studio — Excel COM 转换器模块
 - pip install pywin32
 """
 
+import time
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -85,44 +89,67 @@ class ExcelCOMConverter:
             except Exception:
                 pass
 
-    def convert_one(self, in_path: Path, out_pdf: Path) -> None:
-        """将单个 Excel 工作簿 (.xlsx/.xls) 导出为 PDF。
+    def convert_one(self, in_path: Path, out_pdf: Path,
+                    max_retries: int = 2) -> None:
+        """将单个 Excel 工作簿 (.xlsx/.xls) 导出为 PDF，内置自动重试机制。
+
+        v4.0 新增：失败后自动重试，最多 max_retries 次，每次间隔 1 秒。
 
         Args:
             in_path: 输入工作簿的路径。
             out_pdf: 输出 PDF 的目标路径。
+            max_retries: 最大重试次数（默认 2 次）。
 
         Raises:
-            Exception: 当工作簿打开或导出失败时抛出。
+            Exception: 当所有重试均失败后抛出最后一次的异常。
         """
-        wb = None
-        try:
-            # xlTypePDF = 0
-            XL_TYPE_PDF = 0
-            
-            # ReadOnly=True，UpdateLinks=0 避免弹窗提示更新链接
-            wb = self._excel.Workbooks.Open(
-                Filename=str(in_path),
-                ReadOnly=True,
-                UpdateLinks=0,
-            )
+        # xlTypePDF = 0
+        XL_TYPE_PDF = 0
 
-            # ExportAsFixedFormat(Type=0, Filename=...)
-            wb.ExportAsFixedFormat(
-                Type=XL_TYPE_PDF,
-                Filename=str(out_pdf),
-                Quality=0,  # xlQualityStandard = 0
-                IncludeDocProperties=True,
-                IgnorePrintAreas=False,
-                OpenAfterPublish=False,
-            )
-        finally:
-            if wb is not None:
-                # SaveChanges=False，不保存修改
-                try:
-                    wb.Close(False)
-                except Exception:
-                    pass
+        last_error = None
+        for attempt in range(max_retries + 1):
+            wb = None
+            try:
+                if attempt > 0:
+                    self._log(f"  第 {attempt + 1} 次重试…")
+                    time.sleep(1)
+
+                # ReadOnly=True，UpdateLinks=0 避免弹窗提示更新链接
+                wb = self._excel.Workbooks.Open(
+                    Filename=str(in_path),
+                    ReadOnly=True,
+                    UpdateLinks=0,
+                )
+
+                # ExportAsFixedFormat(Type=0, Filename=...)
+                wb.ExportAsFixedFormat(
+                    Type=XL_TYPE_PDF,
+                    Filename=str(out_pdf),
+                    Quality=0,  # xlQualityStandard = 0
+                    IncludeDocProperties=True,
+                    IgnorePrintAreas=False,
+                    OpenAfterPublish=False,
+                )
+                return  # 成功，直接返回
+            except Exception as e:
+                last_error = e
+                if wb is not None:
+                    try:
+                        wb.Close(False)
+                    except Exception:
+                        pass
+                    wb = None
+            finally:
+                if wb is not None:
+                    # SaveChanges=False，不保存修改
+                    try:
+                        wb.Close(False)
+                    except Exception:
+                        pass
+
+        # 所有重试均失败
+        if last_error is not None:
+            raise last_error
 
     @staticmethod
     def _try_get_active_object() -> Optional[object]:

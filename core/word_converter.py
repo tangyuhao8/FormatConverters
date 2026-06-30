@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-FormatConverters Studio v2.0 — Word COM 转换器模块
+FormatConverters Studio v4.0 — Word COM 转换器模块
 
 通过 Microsoft Word COM 自动化将 .docx / .doc / .txt 文件导出为 PDF。
 支持智能挂接/分离逻辑：
 - 优先挂接到用户已打开的 Word 实例（不会在转换结束后关闭用户的 Word）；
 - 若无已有实例，则启动新的隐藏 Word 进程（转换结束后自动关闭）。
+
+v4.0 新增：
+- 单文件转换失败自动重试（最多 2 次）
+- 转换前检查文档是否已被 Word 打开，避免冲突
 
 依赖：
 - Windows 操作系统
@@ -14,6 +18,7 @@ FormatConverters Studio v2.0 — Word COM 转换器模块
 - pip install pywin32
 """
 
+import time
 from pathlib import Path
 from typing import Callable
 
@@ -97,40 +102,89 @@ class WordCOMConverter:
             except Exception:
                 pass
 
-    def convert_one(self, in_path: Path, out_pdf: Path) -> None:
-        """将单个文档导出为 PDF。
+    def convert_one(self, in_path: Path, out_pdf: Path,
+                    max_retries: int = 2) -> None:
+        """将单个文档导出为 PDF，内置自动重试机制。
 
         支持 .docx、.doc、.txt 格式（Word 可自动识别 txt）。
         使用最小参数集调用 ExportAsFixedFormat，避免旧版 Word 常量兼容问题。
 
+        v4.0 新增：
+        - 转换前检查文档是否已在 Word 中打开（避免 COM 冲突）
+        - 失败后自动重试，最多 max_retries 次，每次间隔 1 秒
+
         Args:
             in_path: 输入文档的路径。
             out_pdf: 输出 PDF 的目标路径。
+            max_retries: 最大重试次数（默认 2 次）。
 
         Raises:
-            Exception: 当文档打开或导出失败时抛出。
+            Exception: 当所有重试均失败后抛出最后一次的异常。
         """
-        doc = None
-        try:
-            # ReadOnly=True 更稳定；ConfirmConversions=False 避免格式确认弹窗
-            doc = self._word.Documents.Open(
-                FileName=str(in_path),
-                ReadOnly=True,
-                ConfirmConversions=False,
-            )
-            # 最小参数集：仅指定输出路径和格式
-            # wdExportFormatPDF = 17
-            doc.ExportAsFixedFormat(
-                OutputFileName=str(out_pdf),
-                ExportFormat=17,
-                OpenAfterExport=False,
-            )
-        finally:
-            if doc is not None:
-                # SaveChanges=False（0），不保存对只读文档的更改
-                doc.Close(False)
+        # 检查文档是否已被 Word 打开
+        self._close_if_already_open(in_path)
+
+        last_error = None
+        for attempt in range(max_retries + 1):
+            doc = None
+            try:
+                if attempt > 0:
+                    self._log(f"  第 {attempt + 1} 次重试…")
+                    time.sleep(1)
+
+                # ReadOnly=True 更稳定；ConfirmConversions=False 避免格式确认弹窗
+                doc = self._word.Documents.Open(
+                    FileName=str(in_path),
+                    ReadOnly=True,
+                    ConfirmConversions=False,
+                )
+                # 最小参数集：仅指定输出路径和格式
+                # wdExportFormatPDF = 17
+                doc.ExportAsFixedFormat(
+                    OutputFileName=str(out_pdf),
+                    ExportFormat=17,
+                    OpenAfterExport=False,
+                )
+                return  # 成功，直接返回
+            except Exception as e:
+                last_error = e
+                if doc is not None:
+                    try:
+                        doc.Close(False)
+                    except Exception:
+                        pass
+                    doc = None
+            finally:
+                if doc is not None:
+                    # SaveChanges=False（0），不保存对只读文档的更改
+                    try:
+                        doc.Close(False)
+                    except Exception:
+                        pass
+
+        # 所有重试均失败
+        if last_error is not None:
+            raise last_error
 
     # ---- 内部辅助方法 ----
+
+    def _close_if_already_open(self, file_path: Path) -> None:
+        """如果文档已在 Word 中打开，先关闭它以避免 COM 冲突。"""
+        if self._word is None:
+            return
+        try:
+            abs_path = str(file_path.resolve()).lower()
+            for i in range(self._word.Documents.Count, 0, -1):
+                try:
+                    doc = self._word.Documents.Item(i)
+                    if doc.FullName.lower() == abs_path:
+                        doc.Close(False)
+                        self._log(f"  已关闭 Word 中已打开的文档：{file_path.name}")
+                        return
+                except Exception:
+                    continue
+        except Exception:
+            pass  # Documents 集合为空或无法访问时静默忽略
 
     @staticmethod
     def _try_get_active_object():

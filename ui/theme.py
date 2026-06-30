@@ -209,6 +209,27 @@ def apply_dark_theme(root: tk.Tk) -> None:
         ],
     )
 
+    # Danger.TButton — 危险/取消操作按钮（红色调）
+    style.configure(
+        'Danger.TButton',
+        background=C['error'],
+        foreground=C['text_bright'],
+        borderwidth=0,
+        focusthickness=0,
+        font=font_normal,
+        padding=(14, 6),
+    )
+    style.map(
+        'Danger.TButton',
+        background=[
+            ('active', '#d32f2f'),
+            ('disabled', C['border']),
+        ],
+        foreground=[
+            ('disabled', C['text_dim']),
+        ],
+    )
+
     # TRadiobutton
     style.configure(
         'TRadiobutton',
