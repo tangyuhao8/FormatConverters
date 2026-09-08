@@ -24,28 +24,29 @@ _DEFAULTS: Dict[str, Any] = {
     # 窗口几何
     'geometry': '',  # 空字符串表示使用代码中的默认值
 
-    # 全局选项
-    'overwrite_mode': False,
-
     # Word 标签页
     'word_action_mode': 2,
     'word_out_dir_mode': 1,
     'word_custom_out_dir': '',
+    'word_overwrite_mode': False,
 
     # PPT 标签页
     'ppt_action_mode': 2,
     'ppt_out_dir_mode': 1,
     'ppt_custom_out_dir': '',
+    'ppt_overwrite_mode': False,
 
     # Excel 标签页
     'excel_action_mode': 2,
     'excel_out_dir_mode': 1,
     'excel_custom_out_dir': '',
+    'excel_overwrite_mode': False,
 
     # TXT 标签页
     'txt_action_mode': 2,
     'txt_out_dir_mode': 1,
     'txt_custom_out_dir': '',
+    'txt_overwrite_mode': False,
     'txt_format_mode': 2,
     'txt_auto_headers': True,
 }

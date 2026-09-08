@@ -114,14 +114,19 @@ def convert_txt_to_md(text: str, mode: int, auto_headers: bool = False) -> str:
 
         processed = []
         for para in paragraphs:
-            # 将段落内的各行合并为一行，去除每行首尾空白
-            merged = " ".join(
-                line.strip()
-                for line in para.split("\n")
-                if line.strip()
-            )
-            if merged:
-                # 开启标题匹配 且 不是以 # 开头
+            lines = [line.strip() for line in para.split("\n") if line.strip()]
+            if not lines:
+                continue
+
+            # 若整段只有一行，优先检测是否为章节标题
+            if len(lines) == 1:
+                merged = lines[0]
+                if auto_headers and not merged.startswith('#') and HEADER_RE.match(merged):
+                    merged = "## " + merged
+                processed.append(merged)
+            else:
+                # 多行段落：合并后再检测标题（通常不会命中，但保留兜底）
+                merged = " ".join(lines)
                 if auto_headers and not merged.startswith('#') and HEADER_RE.match(merged):
                     merged = "## " + merged
                 processed.append(merged)

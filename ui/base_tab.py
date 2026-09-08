@@ -382,12 +382,20 @@ class BaseConverterTab(ttk.Frame):
         return f'就绪 | 已选 {count} 个文件 | 拖放: {dnd} | 支持 {exts}'
 
     def _log(self, msg: str, level: str = 'info') -> None:
-        """写入带颜色的日志。"""
-        self.text_log.configure(state='normal')
-        self.text_log.insert('end', msg + '\n', level)
-        self.text_log.see('end')
-        self.text_log.configure(state='disabled')
-        self.update_idletasks()
+        """写入带颜色的日志（线程安全：可从任意线程调用）。"""
+        def _do_log():
+            self.text_log.configure(state='normal')
+            self.text_log.insert('end', msg + '\n', level)
+            self.text_log.see('end')
+            self.text_log.configure(state='disabled')
+        try:
+            if threading.current_thread() is threading.main_thread():
+                _do_log()
+                self.update_idletasks()
+            else:
+                self.after(0, _do_log)
+        except RuntimeError:
+            pass  # 窗口已销毁时静默忽略
 
     # ──────────────────────────────────────────────────────────
     #  文件管理
@@ -547,16 +555,20 @@ class BaseConverterTab(ttk.Frame):
             converter = self._create_converter()
             start_time_all = time.perf_counter()
             cancelled = False
+
+            # 共享单工作线程池（超时保护用），避免每文件创建销毁线程池
+            shared_pool = ThreadPoolExecutor(max_workers=1) if use_timeout else None
             try:
                 if converter is not None:
                     converter.start()
 
                 for idx, f in enumerate(files_snapshot, start=1):
                     if self._cancel_event.is_set():
+                        # idx 从 1 开始，当前文件尚未执行，跳过数包含当前文件
                         remaining = total - idx + 1
                         self._log(
                             f'⚠️ 用户已取消{self.CONVERT_VERB}，'
-                            f'已跳过剩余 {remaining} 个文件',
+                            f'跳过剩余 {remaining} 个文件（含当前）',
                             'warning',
                         )
                         cancelled = True
@@ -592,26 +604,26 @@ class BaseConverterTab(ttk.Frame):
 
                         self._log(f'正在{self.CONVERT_VERB}：{f.name}')
 
-                        # 转换（可选超时保护）
-                        if use_timeout:
-                            with ThreadPoolExecutor(max_workers=1) as pool:
-                                future = pool.submit(
-                                    self._convert_one_file, f, out_file,
-                                    converter=converter, **extra_kwargs,
+                        # 转换（可选超时保护，使用共享线程池）
+                        if shared_pool is not None:
+                            future = shared_pool.submit(
+                                self._convert_one_file, f, out_file,
+                                converter=converter, **extra_kwargs,
+                            )
+                            try:
+                                future.result(timeout=CONVERT_TIMEOUT)
+                            except FuturesTimeout:
+                                future.cancel()  # 尽力取消（COM 阻塞时无效但不伤害）
+                                self._log(
+                                    f'⏰ 超时：{f.name}'
+                                    f'（超过 {CONVERT_TIMEOUT}s，已跳过）',
+                                    'warning',
                                 )
-                                try:
-                                    future.result(timeout=CONVERT_TIMEOUT)
-                                except FuturesTimeout:
-                                    self._log(
-                                        f'⏰ 超时：{f.name}'
-                                        f'（超过 {CONVERT_TIMEOUT}s，已跳过）',
-                                        'warning',
-                                    )
-                                    self._advance_progress(
-                                        idx, total, f.name,
-                                        time.perf_counter() - t0,
-                                    )
-                                    continue
+                                self._advance_progress(
+                                    idx, total, f.name,
+                                    time.perf_counter() - t0,
+                                )
+                                continue
                         else:
                             self._convert_one_file(
                                 f, out_file, converter=converter, **extra_kwargs,
@@ -641,6 +653,8 @@ class BaseConverterTab(ttk.Frame):
                         elapsed = time.perf_counter() - t0
                         self._advance_progress(idx, total, f.name, elapsed)
             finally:
+                if shared_pool is not None:
+                    shared_pool.shutdown(wait=False)  # 不阻塞等待超时中的任务
                 if converter is not None:
                     converter.stop()
 
@@ -653,12 +667,21 @@ class BaseConverterTab(ttk.Frame):
 
     def _advance_progress(self, idx: int, total: int, name: str,
                           elapsed: float) -> None:
-        self.progress['value'] = idx
+        """更新进度条（线程安全：可从任意线程调用）。"""
         elapsed_str = f'（{elapsed:.1f}s）' if elapsed > 0 else ''
-        self.label_progress.config(
-            text=f'处理 {idx}/{total}: {name} {elapsed_str}',
-        )
-        self.update_idletasks()
+        def _do():
+            self.progress['value'] = idx
+            self.label_progress.config(
+                text=f'处理 {idx}/{total}: {name} {elapsed_str}',
+            )
+        try:
+            if threading.current_thread() is threading.main_thread():
+                _do()
+                self.update_idletasks()
+            else:
+                self.after(0, _do)
+        except RuntimeError:
+            pass
 
     def _on_convert_done(self, action: int, total_elapsed: float,
                          cancelled: bool = False) -> None:
@@ -720,7 +743,8 @@ class BaseConverterTab(ttk.Frame):
         if not dirs:
             self._log('没有可打开的目录')
             return
-        open_directories(list(dirs), log_cb=lambda msg: self._log(msg))
+        open_directories(dirs, fallback_files=list(self.selected_files),
+                         log_cb=lambda msg: self._log(msg))
 
     def _select_generated_files(self) -> None:
         from core.explorer_utils import select_files_in_explorer

@@ -125,16 +125,16 @@ class PPTCOMConverter:
         for attempt in range(max_retries):
             presentation = None
             try:
+                # 重试时先等待，给 OneDrive 足够的下载时间
+                if attempt > 0:
+                    self._log(f"  正在尝试第 {attempt + 1} 次转换（等待 OneDrive 下载）...")
+                    time.sleep(5)
+
                 # WithWindow=False 避免打开演示文稿窗口
                 presentation = self._ppt.Presentations.Open(
                     str(in_path),
                     WithWindow=False,
                 )
-
-                # 重试时额外等待，给 OneDrive 下载时间
-                if attempt > 0:
-                    self._log(f"  正在尝试第 {attempt + 1} 次转换（等待 OneDrive 下载）...")
-                    time.sleep(3)
 
                 presentation.SaveAs(str(out_pdf), PP_SAVE_AS_PDF)
                 return  # 转换成功，直接返回
@@ -145,7 +145,7 @@ class PPTCOMConverter:
                 # 检查是否为 OneDrive 下载未完成的错误
                 if "下载" in error_msg or "-2147352567" in error_msg:
                     self._log(f"  文件尚未完全从 OneDrive 下载，正在重试...")
-                    time.sleep(5)  # 针对下载问题等待更久
+                    # 不 raise，让循环继续重试（等待在下次迭代开头）
                 else:
                     # 非 OneDrive 相关错误，不再重试
                     raise
