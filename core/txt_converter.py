@@ -16,9 +16,9 @@ from pathlib import Path
 from typing import Tuple
 import re
 
-# 智能匹配章节标题的正则表达式，兼容中文（第一章、第一回等）及英文（Chapter 1, Section 2 等）
+# 智能匹配章节标题的正则表达式，兼容中文（第一章、第一回、第一部分、第一分册等）及英文（Chapter 1, Section 2 等）
 HEADER_RE = re.compile(
-    r'^\s*(第[一二三四五六七八九十百千万零\d]+[章节回折卷集幕篇分]|\bChapter\s*\d+|\b[Ss]ection\s*\d+)\s*(.*)$',
+    r'^\s*(第[一二三四五六七八九十百千万零\d]+(?:[章节回折卷集幕篇]|部分|分册)|\bChapter\s*\d+|\b[Ss]ection\s*\d+)\s*(.*)$',
     re.IGNORECASE
 )
 
@@ -31,7 +31,7 @@ def read_text_with_encoding(file_path: Path) -> Tuple[str, str]:
     1. 使用 chardet 库分析文件头部（前 100KB）推断编码；
        若检测结果为 ASCII，则提升为 UTF-8（ASCII 是 UTF-8 子集）；
     2. 若 chardet 不可用或检测失败，则依次尝试常用编码：
-       utf-8 → gbk → utf-16 → utf-8-sig → latin-1；
+       utf-8-sig → utf-8 → gbk → utf-16 → latin-1；
     3. 终极兜底：以 UTF-8 读取并用 U+FFFD 替换无法解码的字节。
 
     Args:
@@ -59,7 +59,7 @@ def read_text_with_encoding(file_path: Path) -> Tuple[str, str]:
         pass  # chardet 检测失败，退化到轮询策略
 
     # ---- 策略二：常用编码轮询 ----
-    fallback_encodings = ["utf-8", "gbk", "utf-16", "utf-8-sig", "latin-1"]
+    fallback_encodings = ["utf-8-sig", "utf-8", "gbk", "utf-16", "latin-1"]
     for enc in fallback_encodings:
         try:
             with open(file_path, "r", encoding=enc) as f_in:
@@ -141,8 +141,8 @@ def preview_conversion(file_path: Path, mode: int,
                        max_lines: int = 15, auto_headers: bool = False) -> Tuple[str, str]:
     """预览转换结果，返回前若干行及编码信息。
 
-    读取文件并应用指定转换模式，截取前 max_lines 行作为预览，
-    同时返回检测到的编码信息。
+    仅读取文件头部（前 64KB / 100 行），避免大文件加载导致内存消耗与界面卡顿。
+    采用流式文本读取，防止在多字节字符中间截断造成解码异常。
 
     Args:
         file_path: 文本文件的路径。
@@ -153,16 +153,81 @@ def preview_conversion(file_path: Path, mode: int,
     Returns:
         元组 (转换后的前若干行文本字符串, 编码名称)。
     """
-    content, encoding = read_text_with_encoding(file_path)
-    converted = convert_txt_to_md(content, mode, auto_headers=auto_headers)
+    with open(file_path, "rb") as f:
+        sample_bytes = f.read(64 * 1024)
+
+    encoding = "utf-8"
+    content = ""
+
+    # ---- 策略一：chardet 自动检测 ----
+    try:
+        import chardet
+        result = chardet.detect(sample_bytes)
+        enc = result.get("encoding")
+        confidence = result.get("confidence", 0)
+        if enc and confidence >= 0.7:
+            if enc.lower() == "ascii":
+                enc = "utf-8"
+            with open(file_path, "r", encoding=enc, errors="replace") as f_in:
+                lines = []
+                for _ in range(100):
+                    line = f_in.readline()
+                    if not line:
+                        break
+                    lines.append(line)
+                content = "".join(lines)
+                encoding = enc
+    except ImportError:
+        pass
+    except Exception:
+        pass
+
+    # ---- 策略二：常用编码轮询 ----
+    if not content:
+        fallback_encodings = ["utf-8-sig", "utf-8", "gbk", "utf-16", "latin-1"]
+        for enc in fallback_encodings:
+            try:
+                with open(file_path, "r", encoding=enc) as f_in:
+                    lines = []
+                    for _ in range(100):
+                        line = f_in.readline()
+                        if not line:
+                            break
+                        lines.append(line)
+                    content = "".join(lines)
+                    encoding = enc
+                    break
+            except (UnicodeDecodeError, UnicodeError):
+                continue
+
+    # ---- 策略三：终极兜底 ----
+    if not content:
+        try:
+            with open(file_path, "r", encoding="utf-8", errors="replace") as f_in:
+                lines = []
+                for _ in range(100):
+                    line = f_in.readline()
+                    if not line:
+                        break
+                    lines.append(line)
+                content = "".join(lines)
+        except Exception:
+            content = sample_bytes.decode("utf-8", errors="replace")
+        encoding = "utf-8（替代模式）"
+
+    # 截取前 100 行以减少处理开销
+    sample_lines = content.splitlines()[:100]
+    sample_text = "\n".join(sample_lines)
+
+    converted = convert_txt_to_md(sample_text, mode, auto_headers=auto_headers)
 
     lines = converted.splitlines()
-    total_lines = len(lines)
     preview_lines = lines[:max_lines]
 
     preview_text = "\n".join(preview_lines)
-    if total_lines > max_lines:
-        preview_text += f"\n\n… 共 {total_lines} 行，仅显示前 {max_lines} 行 …"
+    file_size = file_path.stat().st_size if file_path.exists() else len(sample_bytes)
+    if len(lines) > max_lines or file_size > 64 * 1024:
+        preview_text += f"\n\n… 仅显示前 {max_lines} 行预览 …"
 
     return preview_text, encoding
 

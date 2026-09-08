@@ -61,19 +61,28 @@ class ExcelCOMConverter:
                 # 第二优先级：启动新的隐藏 Excel 进程
                 from win32com.client import Dispatch
                 self._excel = Dispatch("Excel.Application")
+                self._owned = True
                 self._excel.Visible = False
                 self._excel.DisplayAlerts = False
-                self._owned = True
+                self._excel.EnableEvents = False
+                self._excel.ScreenUpdating = False
                 self._log("已启动新 Excel 实例（隐藏模式）")
         except Exception as e:
             self._log(f"启动 Excel 失败：{e}")
+            if self._owned and self._excel is not None:
+                try:
+                    self._excel.Quit()
+                except Exception:
+                    pass
+                self._excel = None
             raise
 
     def stop(self) -> None:
         """释放 Excel COM 对象，根据 _owned 决定是否关闭 Excel。"""
         import pythoncom
+        import gc
         try:
-            if self._excel is not None:
+            if getattr(self, '_excel', None) is not None:
                 if self._owned:
                     try:
                         self._excel.Quit()
@@ -82,8 +91,14 @@ class ExcelCOMConverter:
                     self._log("已关闭 Excel")
                 else:
                     self._log("已断开与 Excel 的连接（用户 Excel 保持运行）")
-                self._excel = None
         finally:
+            if hasattr(self, '_excel'):
+                try:
+                    del self._excel
+                except AttributeError:
+                    pass
+            self._excel = None
+            gc.collect()
             try:
                 pythoncom.CoUninitialize()
             except Exception:
@@ -127,7 +142,7 @@ class ExcelCOMConverter:
                     Filename=str(out_pdf),
                     Quality=0,  # xlQualityStandard = 0
                     IncludeDocProperties=True,
-                    IgnorePrintAreas=False,
+                    IgnorePrintAreas=True,
                     OpenAfterPublish=False,
                 )
                 return  # 成功，直接返回

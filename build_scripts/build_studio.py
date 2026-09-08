@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""
+r"""
 FormatConverters Studio v2.0 — 自动化打包脚本
 
 自动检测 tkinterdnd2 依赖，构造 PyInstaller 参数，
@@ -60,6 +60,11 @@ def run_pyinstaller():
         # 在 Windows 下, PyInstaller add-data 的格式为 "源路径;目标子路径"
         cmd.append(f"--add-data={tkdnd_dir}{os.path.pathsep}tkinterdnd2/tkdnd")
 
+    # 添加 icon.ico 资源数据
+    icon_path = ROOT_DIR / "icon.ico"
+    if icon_path.is_file():
+        cmd.append(f"--add-data={icon_path}{os.path.pathsep}.")
+
     # 指定主入口
     cmd.append(str(ROOT_DIR / "main.py"))
 
@@ -75,7 +80,7 @@ def run_pyinstaller():
         return False
 
 def copy_to_software():
-    """将打包生成的 exe 复制到 T:\Software 目录下。"""
+    r"""将打包生成的 exe 复制到 T:\Software 目录下。"""
     generated_exe = DIST_DIR / "FormatConvertersStudio.exe"
     if not generated_exe.is_file():
         print(f"错误: 未找到生成的 exe 文件: {generated_exe}")

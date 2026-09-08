@@ -42,6 +42,7 @@ class TxtTab(BaseConverterTab):
         self.format_mode = tk.IntVar(value=2)
         self.auto_headers = tk.BooleanVar(value=True)
         self._preview_timer = None
+        self._preview_request_id: int = 0
         super().__init__(parent, dnd_available=dnd_available, settings=settings)
 
     # ── 无 COM，不需要超时 ──
@@ -163,6 +164,9 @@ class TxtTab(BaseConverterTab):
         self._preview_timer = self.after(200, self._update_preview)
 
     def _update_preview(self) -> None:
+        self._preview_request_id += 1
+        req_id = self._preview_request_id
+
         sel = self.listbox.curselection()
         if not sel:
             self.lbl_preview_title.config(text='预览 - (请选择文件)')
@@ -175,21 +179,27 @@ class TxtTab(BaseConverterTab):
             self._set_preview_text('')
             return
 
+        # 在主线程提取 Tk 变量，避免跨线程访问
+        current_mode = self.format_mode.get()
+        current_auto_headers = self.auto_headers.get()
+
         def worker():
             from core.txt_converter import preview_conversion
             try:
                 preview, enc = preview_conversion(
                     file_path,
-                    mode=self.format_mode.get(),
-                    auto_headers=self.auto_headers.get(),
+                    mode=current_mode,
+                    auto_headers=current_auto_headers,
                 )
-                self.after(0, lambda: self._apply_preview(
-                    file_path.name, enc, preview,
-                ))
+                def on_done():
+                    if req_id == self._preview_request_id:
+                        self._apply_preview(file_path.name, enc, preview)
+                self.after(0, on_done)
             except Exception as e:
-                self.after(0, lambda: self._apply_preview(
-                    file_path.name, '未知', f'读取失败：{e}',
-                ))
+                def on_error():
+                    if req_id == self._preview_request_id:
+                        self._apply_preview(file_path.name, '未知', f'读取失败：{e}')
+                self.after(0, on_error)
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -208,6 +218,7 @@ class TxtTab(BaseConverterTab):
     # ── 清空时额外清理预览 ──
 
     def _on_clear_extra(self) -> None:
+        self._preview_request_id += 1
         self._set_preview_text('')
         self.lbl_preview_title.config(text='预览 - (请选择文件)')
 
@@ -226,4 +237,8 @@ class TxtTab(BaseConverterTab):
 
     def _on_move_down(self) -> None:
         super()._on_move_down()
+        self._schedule_preview()
+
+    def _on_delete_key(self, event=None) -> None:
+        super()._on_delete_key(event)
         self._schedule_preview()

@@ -19,8 +19,9 @@ v4.0 新增：
 """
 
 import sys
+import time
 import tkinter as tk
-from tkinter import ttk
+from tkinter import ttk, messagebox
 
 # 尝试支持拖放 (TkinterDnD2)
 try:
@@ -35,6 +36,27 @@ from ui.tab_word import WordTab
 from ui.tab_ppt import PPTTab
 from ui.tab_excel import ExcelTab
 from ui.tab_txt import TxtTab
+
+
+def _apply_dwm_dark_titlebar(root: tk.Tk) -> None:
+    """为 Windows 10/11 窗口标题栏启用 DWM 深色沉浸式模式。"""
+    try:
+        import ctypes
+        from ctypes import c_int, byref, sizeof
+        root.update_idletasks()
+        hwnd = ctypes.windll.user32.GetAncestor(root.winfo_id(), 3) or root.winfo_id()
+        val = c_int(1)
+        # 20: DWMWA_USE_IMMERSIVE_DARK_MODE (Windows 11 / Windows 10 20H1+)
+        # 19: DWMWA_USE_IMMERSIVE_DARK_MODE_OLD (Windows 10 1809-1909)
+        res = ctypes.windll.dwmapi.DwmSetWindowAttribute(
+            hwnd, 20, byref(val), sizeof(val)
+        )
+        if res != 0:
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                hwnd, 19, byref(val), sizeof(val)
+            )
+    except Exception:
+        pass
 
 
 def main():
@@ -76,8 +98,9 @@ def main():
         except Exception:
             pass
 
-    # 2. 应用现代暗色主题
+    # 2. 应用现代暗色主题与 DWM 沉浸式深色标题栏
     apply_dark_theme(root)
+    _apply_dwm_dark_titlebar(root)
 
     # 3. 创建顶层标题栏/横幅
     frm_header = ttk.Frame(root, style='TFrame')
@@ -104,8 +127,43 @@ def main():
     notebook.add(tab_excel, text=" Excel 转换 ")
     notebook.add(tab_txt, text=" TXT 整理 ")
 
-    # 6. 窗口关闭时保存设置
+    # 6. 窗口关闭安全拦截与保存设置
     def _on_closing():
+        tabs = [tab_word, tab_ppt, tab_excel, tab_txt]
+        converting_tabs = [t for t in tabs if getattr(t, 'is_converting', False)]
+        if converting_tabs:
+            confirm = messagebox.askyesno(
+                "正在转换中",
+                "当前有文件正在转换中，强制关闭可能中断任务并在后台残留 Office 进程。\n\n是否确认退出？",
+                parent=root,
+            )
+            if not confirm:
+                return
+            # 用户确认退出：触发所有运行中任务的取消
+            for t in converting_tabs:
+                try:
+                    t._on_cancel_convert()
+                except Exception:
+                    pass
+
+            # 允许转换器安全退出与释放 COM，避免后台残留 Office 进程
+            start_wait = time.perf_counter()
+            while any(getattr(t, 'is_converting', False) for t in converting_tabs):
+                if time.perf_counter() - start_wait > 3.0:
+                    break
+                try:
+                    root.update()
+                except Exception:
+                    break
+                time.sleep(0.05)
+
+            for t in converting_tabs:
+                if hasattr(t, 'wait_until_stopped'):
+                    try:
+                        t.wait_until_stopped(timeout=1.0)
+                    except Exception:
+                        pass
+
         try:
             settings.set('geometry', root.geometry())
             tab_word.save_settings()

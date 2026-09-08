@@ -26,12 +26,8 @@ import threading
 from pathlib import Path
 from tkinter import ttk, filedialog, messagebox
 import tkinter as tk
-from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout
 
 from ui.theme import COLORS, get_font
-
-# 单文件转换超时（秒）
-CONVERT_TIMEOUT = 120
 
 
 class BaseConverterTab(ttk.Frame):
@@ -101,8 +97,10 @@ class BaseConverterTab(ttk.Frame):
         self.custom_out_dir: str = ""
         # 覆盖已有文件
         self.overwrite_mode = tk.BooleanVar(value=False)
-        # 取消信号
+        # 取消信号与转换中状态锁
         self._cancel_event = threading.Event()
+        self.is_converting: bool = False
+        self._worker_thread: threading.Thread | None = None
 
         # 从设置中恢复
         pfx = self.SETTINGS_PREFIX
@@ -344,10 +342,13 @@ class BaseConverterTab(ttk.Frame):
     #  辅助
     # ──────────────────────────────────────────────────────────
 
-    def _get_out_file_path(self, in_file: Path) -> Path:
-        """获取输出文件路径。"""
-        if self.out_dir_mode.get() == 2 and self.custom_out_dir:
-            return Path(self.custom_out_dir) / in_file.with_suffix(self.OUTPUT_SUFFIX).name
+    def _get_out_file_path(self, in_file: Path, out_dir_mode: int | None = None,
+                           custom_out_dir: str | None = None) -> Path:
+        """获取输出文件路径。若传入显式模式与目录，则优先使用（避免子线程访问 Tk 变量）。"""
+        mode = out_dir_mode if out_dir_mode is not None else self.out_dir_mode.get()
+        custom_dir = custom_out_dir if custom_out_dir is not None else self.custom_out_dir
+        if mode == 2 and custom_dir:
+            return Path(custom_dir) / in_file.with_suffix(self.OUTPUT_SUFFIX).name
         return in_file.with_suffix(self.OUTPUT_SUFFIX)
 
     def _display_custom_dir(self, path_str: str) -> None:
@@ -360,6 +361,8 @@ class BaseConverterTab(ttk.Frame):
         )
 
     def _on_out_dir_mode_changed(self) -> None:
+        if self.is_converting:
+            return
         if self.out_dir_mode.get() == 2:
             self.btn_browse_dir.config(state='normal')
             if not self.custom_out_dir:
@@ -368,6 +371,8 @@ class BaseConverterTab(ttk.Frame):
             self.btn_browse_dir.config(state='disabled')
 
     def _on_browse_out_dir(self) -> None:
+        if self.is_converting:
+            return
         chosen = filedialog.askdirectory(title='选择统一输出保存文件夹')
         if chosen:
             self.custom_out_dir = chosen
@@ -439,6 +444,8 @@ class BaseConverterTab(ttk.Frame):
     # ──────────────────────────────────────────────────────────
 
     def _on_select_files(self) -> None:
+        if self.is_converting:
+            return
         files = filedialog.askopenfilenames(
             title=self.FILE_DIALOG_TITLE,
             filetypes=self.FILE_DIALOG_TYPES,
@@ -447,6 +454,8 @@ class BaseConverterTab(ttk.Frame):
             self._add_files(files)
 
     def _on_add_folder(self) -> None:
+        if self.is_converting:
+            return
         folder = filedialog.askdirectory(title='选择文件夹（递归扫描所有子目录）')
         if not folder:
             return
@@ -465,6 +474,8 @@ class BaseConverterTab(ttk.Frame):
             self._log('该文件夹下未找到支持的文件类型', 'warning')
 
     def _on_clear(self) -> None:
+        if self.is_converting:
+            return
         self.selected_files.clear()
         self.output_dirs.clear()
         self.generated_files.clear()
@@ -481,6 +492,8 @@ class BaseConverterTab(ttk.Frame):
         pass
 
     def _on_drop(self, event) -> None:
+        if self.is_converting:
+            return
         try:
             raw_paths = self.tk.splitlist(event.data)
         except Exception:
@@ -502,6 +515,7 @@ class BaseConverterTab(ttk.Frame):
 
     def _on_cancel_convert(self) -> None:
         """用户点击取消。"""
+        self.btn_cancel.config(state='disabled')
         self._cancel_event.set()
         self._log(f'⚠️ 正在取消{self.CONVERT_VERB}…', 'warning')
 
@@ -526,9 +540,13 @@ class BaseConverterTab(ttk.Frame):
         return True
 
     def _on_start_convert(self) -> None:
+        if self.is_converting:
+            return
         if not self.selected_files:
             messagebox.showwarning('提示', '请先选择文件。')
             return
+
+        self.is_converting = True
 
         total = len(self.selected_files)
         self.output_dirs.clear()
@@ -540,7 +558,9 @@ class BaseConverterTab(ttk.Frame):
         # 锁定 UI，显示取消按钮
         self.btn_select.config(state='disabled')
         self.btn_add_folder.config(state='disabled')
+        self.btn_browse_dir.config(state='disabled')
         self.btn_convert.pack_forget()
+        self.btn_cancel.config(state='normal')
         self.btn_cancel.pack(side='left', padx=2, after=self.btn_add_folder)
         self.btn_clear.config(state='disabled')
         self.label_status.config(text=f'正在{self.CONVERT_VERB}中…')
@@ -548,16 +568,15 @@ class BaseConverterTab(ttk.Frame):
         files_snapshot = list(self.selected_files)
         action = self.action_mode.get()
         do_overwrite = self.overwrite_mode.get()
+        out_dir_mode_val = self.out_dir_mode.get()
+        custom_out_dir_val = self.custom_out_dir
         extra_kwargs = self._get_extra_worker_kwargs()
-        use_timeout = self._use_timeout()
 
         def worker():
             converter = self._create_converter()
             start_time_all = time.perf_counter()
             cancelled = False
 
-            # 共享单工作线程池（超时保护用），避免每文件创建销毁线程池
-            shared_pool = ThreadPoolExecutor(max_workers=1) if use_timeout else None
             try:
                 if converter is not None:
                     converter.start()
@@ -582,7 +601,9 @@ class BaseConverterTab(ttk.Frame):
                             self._advance_progress(idx, total, f.name, 0)
                             continue
 
-                        out_file = self._get_out_file_path(f)
+                        out_file = self._get_out_file_path(
+                            f, out_dir_mode=out_dir_mode_val, custom_out_dir=custom_out_dir_val,
+                        )
                         out_file.parent.mkdir(parents=True, exist_ok=True)
 
                         if out_file.exists():
@@ -604,30 +625,10 @@ class BaseConverterTab(ttk.Frame):
 
                         self._log(f'正在{self.CONVERT_VERB}：{f.name}')
 
-                        # 转换（可选超时保护，使用共享线程池）
-                        if shared_pool is not None:
-                            future = shared_pool.submit(
-                                self._convert_one_file, f, out_file,
-                                converter=converter, **extra_kwargs,
-                            )
-                            try:
-                                future.result(timeout=CONVERT_TIMEOUT)
-                            except FuturesTimeout:
-                                future.cancel()  # 尽力取消（COM 阻塞时无效但不伤害）
-                                self._log(
-                                    f'⏰ 超时：{f.name}'
-                                    f'（超过 {CONVERT_TIMEOUT}s，已跳过）',
-                                    'warning',
-                                )
-                                self._advance_progress(
-                                    idx, total, f.name,
-                                    time.perf_counter() - t0,
-                                )
-                                continue
-                        else:
-                            self._convert_one_file(
-                                f, out_file, converter=converter, **extra_kwargs,
-                            )
+                        # 直接在当前工作线程中顺序执行（遵守 COM STA 线程模型，避免 RPC_E_WRONG_THREAD）
+                        self._convert_one_file(
+                            f, out_file, converter=converter, **extra_kwargs,
+                        )
 
                         elapsed = time.perf_counter() - t0
 
@@ -653,8 +654,6 @@ class BaseConverterTab(ttk.Frame):
                         elapsed = time.perf_counter() - t0
                         self._advance_progress(idx, total, f.name, elapsed)
             finally:
-                if shared_pool is not None:
-                    shared_pool.shutdown(wait=False)  # 不阻塞等待超时中的任务
                 if converter is not None:
                     converter.stop()
 
@@ -663,7 +662,15 @@ class BaseConverterTab(ttk.Frame):
                 action, total_elapsed, cancelled,
             ))
 
-        threading.Thread(target=worker, daemon=True).start()
+        self._worker_thread = threading.Thread(target=worker, daemon=True)
+        self._worker_thread.start()
+
+    def wait_until_stopped(self, timeout: float = 3.0) -> bool:
+        """等待工作线程退出并释放 COM 转换器。"""
+        if self._worker_thread and self._worker_thread.is_alive():
+            self._worker_thread.join(timeout=timeout)
+            return not self._worker_thread.is_alive()
+        return True
 
     def _advance_progress(self, idx: int, total: int, name: str,
                           elapsed: float) -> None:
@@ -685,6 +692,7 @@ class BaseConverterTab(ttk.Frame):
 
     def _on_convert_done(self, action: int, total_elapsed: float,
                          cancelled: bool = False) -> None:
+        self.is_converting = False
         ok_count = len(self.generated_files)
         total = len(self.selected_files)
         avg_str = (
@@ -716,6 +724,8 @@ class BaseConverterTab(ttk.Frame):
         self.btn_convert.pack(side='left', padx=2, after=self.btn_add_folder)
         self.btn_select.config(state='normal')
         self.btn_add_folder.config(state='normal')
+        if self.out_dir_mode.get() == 2:
+            self.btn_browse_dir.config(state='normal')
         self._update_button_states()
         self._cancel_event.clear()
 
@@ -743,23 +753,30 @@ class BaseConverterTab(ttk.Frame):
         if not dirs:
             self._log('没有可打开的目录')
             return
-        open_directories(dirs, fallback_files=list(self.selected_files),
-                         log_cb=lambda msg: self._log(msg))
+        fallback = list(self.selected_files)
+        threading.Thread(
+            target=lambda: open_directories(dirs, fallback_files=fallback, log_cb=self._log),
+            daemon=True,
+        ).start()
 
     def _select_generated_files(self) -> None:
         from core.explorer_utils import select_files_in_explorer
         if not self.generated_files:
-            self._log(f'本次未生成新文件')
+            self._log('本次未生成新文件')
             return
-        select_files_in_explorer(
-            self.generated_files, log_cb=lambda msg: self._log(msg),
-        )
+        gen_files = list(self.generated_files)
+        threading.Thread(
+            target=lambda: select_files_in_explorer(gen_files, log_cb=self._log),
+            daemon=True,
+        ).start()
 
     # ──────────────────────────────────────────────────────────
     #  列表排序（上移/下移）
     # ──────────────────────────────────────────────────────────
 
     def _on_move_up(self) -> None:
+        if self.is_converting:
+            return
         sel = self.listbox.curselection()
         if not sel or sel[0] == 0:
             return
@@ -774,6 +791,8 @@ class BaseConverterTab(ttk.Frame):
         self.listbox.selection_set(idx - 1)
 
     def _on_move_down(self) -> None:
+        if self.is_converting:
+            return
         sel = self.listbox.curselection()
         if not sel or sel[-1] >= self.listbox.size() - 1:
             return
@@ -792,6 +811,8 @@ class BaseConverterTab(ttk.Frame):
     # ──────────────────────────────────────────────────────────
 
     def _on_delete_key(self, _event=None) -> None:
+        if self.is_converting:
+            return
         selected_indices = self.listbox.curselection()
         if not selected_indices:
             return
@@ -814,6 +835,8 @@ class BaseConverterTab(ttk.Frame):
         self._log(f'已从列表中移除 {removed} 个文件')
 
     def _on_double_click(self, _event=None) -> None:
+        if self.is_converting:
+            return
         selected_indices = self.listbox.curselection()
         if not selected_indices:
             return
@@ -833,6 +856,8 @@ class BaseConverterTab(ttk.Frame):
             self._log(f'文件不存在：{target_path}', 'warning')
 
     def _on_locate_in_explorer(self) -> None:
+        if self.is_converting:
+            return
         selected_indices = self.listbox.curselection()
         if not selected_indices:
             return
@@ -842,12 +867,14 @@ class BaseConverterTab(ttk.Frame):
         if file_path.is_file():
             import subprocess
             try:
-                subprocess.Popen(["explorer", "/select,", str(file_path)])
+                subprocess.Popen(["explorer", f"/select,{file_path}"])
                 self._log(f'已在资源管理器中定位：{file_path.name}', 'highlight')
             except Exception as e:
                 self._log(f'定位失败：{file_path.name} -> {e}', 'error')
 
     def _on_right_click(self, event) -> None:
+        if self.is_converting:
+            return
         clicked_idx = self.listbox.nearest(event.y)
         bbox = self.listbox.bbox(clicked_idx)
         if bbox and (bbox[1] <= event.y <= bbox[1] + bbox[3]):

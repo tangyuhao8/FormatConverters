@@ -344,12 +344,23 @@ def apply_dark_theme(root: tk.Tk) -> None:
 
 
 def _try_set_icon(root: tk.Tk) -> None:
-    """尝试为窗口设置图标（.ico 文件）。"""
+    """尝试为窗口设置图标（.ico 文件）。支持 PyInstaller 打包环境与源码运行环境。"""
     try:
-        icon_candidates = [
-            Path(__file__).parent.parent / 'assets' / 'icon.ico',
-            Path(__file__).parent.parent / 'icon.ico',
-        ]
+        import sys
+        icon_candidates = []
+        # 1. PyInstaller 打包解压目录
+        if getattr(sys, 'frozen', False) and hasattr(sys, '_MEIPASS'):
+            meipass_dir = Path(sys._MEIPASS)
+            icon_candidates.append(meipass_dir / 'icon.ico')
+            icon_candidates.append(meipass_dir / 'assets' / 'icon.ico')
+
+        # 2. 源码运行环境
+        base_dir = Path(__file__).resolve().parent.parent
+        icon_candidates.extend([
+            base_dir / 'assets' / 'icon.ico',
+            base_dir / 'icon.ico',
+        ])
+
         for icon_path in icon_candidates:
             if icon_path.is_file():
                 root.iconbitmap(str(icon_path))

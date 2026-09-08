@@ -68,12 +68,23 @@ class PPTCOMConverter:
                 # 第二优先级：启动新的 PowerPoint 进程
                 from win32com.client import Dispatch
                 self._ppt = Dispatch("PowerPoint.Application")
+                self._owned = True
                 # PPT 必须 Visible=True 以避免后台挂起
                 self._ppt.Visible = 1
-                self._owned = True
-                self._log("已启动新 PowerPoint 实例（Visible 模式，避免后台挂起）")
+                try:
+                    # ppWindowMinimized = 2，避免抢占焦点
+                    self._ppt.WindowState = 2
+                except Exception:
+                    pass
+                self._log("已启动新 PowerPoint 实例（最小化窗口，避免抢占焦点）")
         except Exception as e:
             self._log(f"启动 PowerPoint 失败：{e}")
+            if self._owned and self._ppt is not None:
+                try:
+                    self._ppt.Quit()
+                except Exception:
+                    pass
+                self._ppt = None
             raise
 
     def stop(self) -> None:
@@ -85,8 +96,9 @@ class PPTCOMConverter:
         无论成功与否，最终都会调用 CoUninitialize 释放 COM 资源。
         """
         import pythoncom
+        import gc
         try:
-            if self._ppt is not None:
+            if getattr(self, '_ppt', None) is not None:
                 if self._owned:
                     try:
                         self._ppt.Quit()
@@ -95,25 +107,30 @@ class PPTCOMConverter:
                     self._log("已关闭 PowerPoint")
                 else:
                     self._log("已断开与 PowerPoint 的连接（用户 PowerPoint 保持运行）")
-                self._ppt = None
         finally:
+            if hasattr(self, '_ppt'):
+                try:
+                    del self._ppt
+                except AttributeError:
+                    pass
+            self._ppt = None
+            gc.collect()
             try:
                 pythoncom.CoUninitialize()
             except Exception:
                 pass
 
     def convert_one(self, in_path: Path, out_pdf: Path,
-                    max_retries: int = 3) -> None:
-        """将单个演示文稿导出为 PDF，内置 OneDrive 重试机制。
+                    max_retries: int = 2) -> None:
+        """将单个演示文稿导出为 PDF，内置自动重试与 OneDrive 处理机制。
 
         对于 OneDrive 同步目录中的文件，当文件尚未完全从云端下载时，
-        PowerPoint 可能会报告下载相关错误。此方法会自动重试，
-        每次重试前等待数秒以给 OneDrive 客户端足够的下载时间。
+        PowerPoint 可能会报告下载相关错误。此方法会自动重试。
 
         Args:
             in_path: 输入演示文稿的路径（.pptx 或 .ppt）。
             out_pdf: 输出 PDF 的目标路径。
-            max_retries: 最大重试次数（默认 3 次）。
+            max_retries: 最大重试次数（默认 2 次）。
 
         Raises:
             Exception: 当所有重试均失败后抛出最后一次的异常。
@@ -122,17 +139,17 @@ class PPTCOMConverter:
         PP_SAVE_AS_PDF = 32
 
         last_error = None
-        for attempt in range(max_retries):
+        for attempt in range(max_retries + 1):
             presentation = None
             try:
-                # 重试时先等待，给 OneDrive 足够的下载时间
                 if attempt > 0:
-                    self._log(f"  正在尝试第 {attempt + 1} 次转换（等待 OneDrive 下载）...")
-                    time.sleep(5)
+                    self._log(f"  第 {attempt + 1} 次重试…")
+                    time.sleep(1)
 
-                # WithWindow=False 避免打开演示文稿窗口
+                # ReadOnly=True 更稳定；WithWindow=False 避免打开演示文稿窗口
                 presentation = self._ppt.Presentations.Open(
                     str(in_path),
+                    ReadOnly=True,
                     WithWindow=False,
                 )
 
@@ -144,11 +161,16 @@ class PPTCOMConverter:
                 error_msg = str(e)
                 # 检查是否为 OneDrive 下载未完成的错误
                 if "下载" in error_msg or "-2147352567" in error_msg:
-                    self._log(f"  文件尚未完全从 OneDrive 下载，正在重试...")
-                    # 不 raise，让循环继续重试（等待在下次迭代开头）
+                    self._log(f"  文件尚未完全从 OneDrive 下载，等待重试…")
+                    time.sleep(2)
                 else:
-                    # 非 OneDrive 相关错误，不再重试
-                    raise
+                    self._log(f"  转换遇到异常：{e}")
+                if presentation is not None:
+                    try:
+                        presentation.Close()
+                    except Exception:
+                        pass
+                    presentation = None
             finally:
                 if presentation is not None:
                     try:

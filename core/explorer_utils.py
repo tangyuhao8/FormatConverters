@@ -215,7 +215,7 @@ def select_generated_files(generated_files: list,
             first_file = str(Path(dir_path) / file_names[0])
             log_cb(f"⚠️ 多选失败，退化为单选：{first_file}")
             try:
-                subprocess.Popen(["explorer", "/select,", first_file])
+                subprocess.Popen(["explorer", f"/select,{first_file}"])
             except Exception as ee:
                 log_cb(f"退化单选也失败：{first_file} -> {ee}")
 

@@ -11,6 +11,7 @@ FormatConverters Studio — 用户设置持久化管理器
 
 from __future__ import annotations
 
+import os
 import json
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -93,13 +94,20 @@ class SettingsManager:
             pass  # 文件损坏时静默回退到默认值
 
     def save(self) -> None:
-        """将当前设置持久化到磁盘。"""
+        """将当前设置原子化持久化到磁盘。"""
+        tmp_path = None
         try:
             self._path.parent.mkdir(parents=True, exist_ok=True)
-            with open(self._path, 'w', encoding='utf-8') as f:
+            tmp_path = self._path.with_name(self._path.name + '.tmp')
+            with open(tmp_path, 'w', encoding='utf-8') as f:
                 json.dump(self._data, f, ensure_ascii=False, indent=2)
+            os.replace(tmp_path, self._path)
         except Exception:
-            pass  # 保存失败时静默忽略，不影响主程序
+            if tmp_path is not None and tmp_path.exists():
+                try:
+                    tmp_path.unlink()
+                except Exception:
+                    pass
 
     def get(self, key: str, default: Any = None) -> Any:
         """获取设置项的值。

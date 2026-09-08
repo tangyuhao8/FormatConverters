@@ -67,13 +67,19 @@ class WordCOMConverter:
                 # 第二优先级：启动新的隐藏 Word 进程
                 from win32com.client import Dispatch
                 self._word = Dispatch("Word.Application")
+                self._owned = True
                 self._word.Visible = False
                 # wdAlertsNone = 0，屏蔽兼容性/保存等弹窗提示
                 self._word.DisplayAlerts = 0
-                self._owned = True
                 self._log("已启动新 Word 实例（隐藏模式）")
         except Exception as e:
             self._log(f"启动 Word 失败：{e}")
+            if self._owned and self._word is not None:
+                try:
+                    self._word.Quit()
+                except Exception:
+                    pass
+                self._word = None
             raise
 
     def stop(self) -> None:
@@ -85,8 +91,9 @@ class WordCOMConverter:
         无论成功与否，最终都会调用 CoUninitialize 释放 COM 资源。
         """
         import pythoncom
+        import gc
         try:
-            if self._word is not None:
+            if getattr(self, '_word', None) is not None:
                 if self._owned:
                     try:
                         self._word.Quit()
@@ -95,8 +102,14 @@ class WordCOMConverter:
                     self._log("已关闭 Word")
                 else:
                     self._log("已断开与 Word 的连接（用户 Word 保持运行）")
-                self._word = None
         finally:
+            if hasattr(self, '_word'):
+                try:
+                    del self._word
+                except AttributeError:
+                    pass
+            self._word = None
+            gc.collect()
             try:
                 pythoncom.CoUninitialize()
             except Exception:
@@ -110,7 +123,6 @@ class WordCOMConverter:
         使用最小参数集调用 ExportAsFixedFormat，避免旧版 Word 常量兼容问题。
 
         v4.0 新增：
-        - 转换前检查文档是否已在 Word 中打开（避免 COM 冲突）
         - 失败后自动重试，最多 max_retries 次，每次间隔 1 秒
 
         Args:
@@ -121,9 +133,6 @@ class WordCOMConverter:
         Raises:
             Exception: 当所有重试均失败后抛出最后一次的异常。
         """
-        # 检查文档是否已被 Word 打开
-        self._close_if_already_open(in_path)
-
         last_error = None
         for attempt in range(max_retries + 1):
             doc = None
@@ -132,11 +141,12 @@ class WordCOMConverter:
                     self._log(f"  第 {attempt + 1} 次重试…")
                     time.sleep(1)
 
-                # ReadOnly=True 更稳定；ConfirmConversions=False 避免格式确认弹窗
+                # ReadOnly=True 更稳定；ConfirmConversions=False 避免格式确认弹窗；NoEncodingDialog=True 避免文本编码选择弹窗
                 doc = self._word.Documents.Open(
                     FileName=str(in_path),
                     ReadOnly=True,
                     ConfirmConversions=False,
+                    NoEncodingDialog=True,
                 )
                 # 最小参数集：仅指定输出路径和格式
                 # wdExportFormatPDF = 17
@@ -167,24 +177,6 @@ class WordCOMConverter:
             raise last_error
 
     # ---- 内部辅助方法 ----
-
-    def _close_if_already_open(self, file_path: Path) -> None:
-        """如果文档已在 Word 中打开，先关闭它以避免 COM 冲突。"""
-        if self._word is None:
-            return
-        try:
-            abs_path = str(file_path.resolve()).lower()
-            for i in range(self._word.Documents.Count, 0, -1):
-                try:
-                    doc = self._word.Documents.Item(i)
-                    if doc.FullName.lower() == abs_path:
-                        doc.Close(False)
-                        self._log(f"  已关闭 Word 中已打开的文档：{file_path.name}")
-                        return
-                except Exception:
-                    continue
-        except Exception:
-            pass  # Documents 集合为空或无法访问时静默忽略
 
     @staticmethod
     def _try_get_active_object():
