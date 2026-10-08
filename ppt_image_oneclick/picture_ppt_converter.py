@@ -91,10 +91,11 @@ def make_png_opaque(path):
         if source.mode == "RGB" and "transparency" not in source.info:
             return
 
+        source.load()
         rgba = source.convert("RGBA")
         background = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
         flattened = Image.alpha_composite(background, rgba).convert("RGB")
-        flattened.save(path, "PNG", optimize=True)
+    flattened.save(path, "PNG", optimize=True)
 
 
 def convert_one(ppt_app, source_path, pixel_width):
@@ -171,11 +172,13 @@ def convert_one(ppt_app, source_path, pixel_width):
     finally:
         if dst is not None:
             try:
+                dst.Saved = MSO_TRUE
                 dst.Close()
             except Exception:
                 pass
         if src is not None:
             try:
+                src.Saved = MSO_TRUE
                 src.Close()
             except Exception:
                 pass

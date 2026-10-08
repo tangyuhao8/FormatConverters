@@ -402,6 +402,31 @@ class TestPPT4KIntegration(unittest.TestCase):
         except tk.TclError:
             pass  # Running in non-GUI environment without display
 
+    def test_ppt_converter_cli_console_encoding_safe(self):
+        """Verify that ppt_converter.py does not print unencodable emojis on Windows GBK console."""
+        from core.ppt_converter import main
+        src = inspect.getsource(main)
+        self.assertIn("reconfigure", src)
+        self.assertIn("[完成]", src)
+        self.assertIn("[失败]", src)
+        self.assertNotIn("✅", src)
+        self.assertNotIn("❌", src)
+
+    def test_ppt_converter_clean_cancellation_and_saved_protection(self):
+        """Verify that convert_to_4k_picture_ppt uses headless presentation creation and Saved=MSO_TRUE protection."""
+        from core.ppt_converter import PPTCOMConverter
+        src_4k = inspect.getsource(PPTCOMConverter.convert_to_4k_picture_ppt)
+        self.assertIn("Presentations.Add(MSO_FALSE)", src_4k)
+        self.assertIn("dst.Saved = MSO_TRUE", src_4k)
+        self.assertIn("src.Saved = MSO_TRUE", src_4k)
+
+        src_img = inspect.getsource(PPTCOMConverter.export_4k_images)
+        self.assertIn("src.Saved = MSO_TRUE", src_img)
+
+        from ui.base_tab import BaseConverterTab
+        src_tab = inspect.getsource(BaseConverterTab._on_start_convert)
+        self.assertIn("except InterruptedError:", src_tab)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

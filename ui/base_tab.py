@@ -649,7 +649,21 @@ class BaseConverterTab(ttk.Frame):
                                 f'❌ 失败（未生成输出文件）：{f.name}',
                                 'error',
                             )
+                    except InterruptedError:
+                        self._log(
+                            f'⚠️ 用户已取消{self.CONVERT_VERB}：{f.name}',
+                            'warning',
+                        )
+                        cancelled = True
+                        break
                     except Exception as e:
+                        if self._cancel_event.is_set():
+                            self._log(
+                                f'⚠️ 用户已取消{self.CONVERT_VERB}：{f.name}',
+                                'warning',
+                            )
+                            cancelled = True
+                            break
                         elapsed = time.perf_counter() - t0
                         self._log(
                             f'❌ 失败：{f.name} → {e}（{elapsed:.1f}s）',

@@ -71,10 +71,11 @@ def make_png_opaque(path: Path | str) -> None:
             if source.mode == "RGB" and "transparency" not in source.info:
                 return
 
+            source.load()
             rgba = source.convert("RGBA")
             background = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
             flattened = Image.alpha_composite(background, rgba).convert("RGB")
-            flattened.save(path, "PNG", optimize=True)
+        flattened.save(path, "PNG", optimize=True)
     except Exception:
         pass
 
@@ -244,6 +245,7 @@ class PPTCOMConverter:
             finally:
                 if presentation is not None:
                     try:
+                        presentation.Saved = MSO_TRUE
                         presentation.Close()
                     except Exception:
                         pass
@@ -284,10 +286,17 @@ class PPTCOMConverter:
         out_dir = Path(out_dir).resolve()
         image_dir = out_dir / "PNG"
         image_dir.mkdir(parents=True, exist_ok=True)
+        # 清理旧的 Slide_*.png，防止重试或覆盖时残留多余旧页
+        for old_png in image_dir.glob("Slide_*.png"):
+            try:
+                old_png.unlink()
+            except Exception:
+                pass
 
         src = None
         dst = None
         last_error = None
+        output_pptx_created = False
 
         # 打开源演示文稿
         for attempt in range(max_retries + 1):
@@ -327,8 +336,12 @@ class PPTCOMConverter:
 
             self._log(f"  幻灯片共 {count} 页，目标渲染尺寸：{pixel_width} × {pixel_height} px")
 
-            # 新建目标 PPTX
-            dst = self._ppt.Presentations.Add(MSO_TRUE)
+            # 新建目标 PPTX（优先后台无窗口创建，避免闪烁与抢占焦点）
+            try:
+                dst = self._ppt.Presentations.Add(MSO_FALSE)
+            except Exception:
+                dst = self._ppt.Presentations.Add(MSO_TRUE)
+
             while int(dst.Slides.Count) > 0:
                 dst.Slides(1).Delete()
             dst.PageSetup.SlideWidth = slide_width
@@ -375,6 +388,7 @@ class PPTCOMConverter:
             dst.SaveAs(str(output_pptx), PP_SAVE_AS_OPENXML_PRESENTATION)
             if not output_pptx.is_file():
                 raise RuntimeError(f"未能成功保存图片版 PPTX：{output_pptx}")
+            output_pptx_created = True
 
             if not keep_png:
                 import shutil
@@ -382,14 +396,27 @@ class PPTCOMConverter:
 
             return output_pptx
 
+        except Exception:
+            # 异常或取消时清理半成品文件，避免留下损坏文件或孤儿图片
+            if not output_pptx_created:
+                import shutil
+                shutil.rmtree(image_dir, ignore_errors=True)
+                try:
+                    if out_dir.exists() and not any(out_dir.iterdir()):
+                        out_dir.rmdir()
+                except Exception:
+                    pass
+            raise
         finally:
             if dst is not None:
                 try:
+                    dst.Saved = MSO_TRUE
                     dst.Close()
                 except Exception:
                     pass
             if src is not None:
                 try:
+                    src.Saved = MSO_TRUE
                     src.Close()
                 except Exception:
                     pass
@@ -417,6 +444,12 @@ class PPTCOMConverter:
         in_path = Path(in_path).resolve()
         out_dir = Path(out_dir).resolve()
         out_dir.mkdir(parents=True, exist_ok=True)
+        # 清理旧的 Slide_*.png，防止重试或覆盖时残留多余旧页
+        for old_png in out_dir.glob("Slide_*.png"):
+            try:
+                old_png.unlink()
+            except Exception:
+                pass
 
         src = None
         last_error = None
@@ -484,9 +517,17 @@ class PPTCOMConverter:
 
             return out_dir
 
+        except Exception:
+            try:
+                if out_dir.exists() and not any(out_dir.iterdir()):
+                    out_dir.rmdir()
+            except Exception:
+                pass
+            raise
         finally:
             if src is not None:
                 try:
+                    src.Saved = MSO_TRUE
                     src.Close()
                 except Exception:
                     pass
@@ -527,6 +568,12 @@ def collect_ppt_files(paths: Sequence[str | Path]) -> list[Path]:
 
 def main() -> int:
     """命令行直接运行入口，兼容 powerpoint_oneclick_4K 脚本调用。"""
+    if hasattr(sys.stdout, "reconfigure"):
+        try:
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
     parser = argparse.ArgumentParser(description="PowerPoint 4K 高清图片与无失真图片版 PPT 转换器")
     parser.add_argument("paths", nargs="*", help="PPT/PPTX/PPTM 文件或目录路径")
     parser.add_argument("--width", type=int, default=4000, help="输出图片宽度像素（默认 4000）")
@@ -574,10 +621,10 @@ def main() -> int:
                         f, out_dir=out_dir, pixel_width=opts.width, keep_png=keep_png,
                     )
                     output_targets.append(res)
-                print(f"✅ 完成：{f.name}")
+                print(f"[完成] {f.name}")
             except Exception as e:
                 failures.append((f, str(e)))
-                print(f"❌ 失败：{f.name} → {e}")
+                print(f"[失败] {f.name} -> {e}")
     finally:
         converter.stop()
 
