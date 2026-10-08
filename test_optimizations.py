@@ -287,5 +287,122 @@ class TestPackagingAndTheme(unittest.TestCase):
         self.assertIn("icon.ico", build_src)
 
 
+class TestPPT4KIntegration(unittest.TestCase):
+    """Verify PPT 4K Picture PPT conversion, PNG dimension parsing, and tab path logic."""
+
+    def test_png_dimensions(self):
+        import struct
+        from core.ppt_converter import png_dimensions
+        # Create a mock valid PNG IHDR header
+        data = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + struct.pack(">II", 3840, 2160)
+        with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as f:
+            f.write(data)
+            tmp_path = Path(f.name)
+        try:
+            w, h = png_dimensions(tmp_path)
+            self.assertEqual(w, 3840)
+            self.assertEqual(h, 2160)
+        finally:
+            tmp_path.unlink()
+
+        # Non-png file should raise RuntimeError
+        with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as f:
+            f.write(b"not a png file")
+            tmp_path = Path(f.name)
+        try:
+            with self.assertRaises(RuntimeError):
+                png_dimensions(tmp_path)
+        finally:
+            tmp_path.unlink()
+
+    def test_make_png_opaque(self):
+        from PIL import Image
+        from core.ppt_converter import make_png_opaque
+        with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as f:
+            tmp_path = Path(f.name)
+        try:
+            # Create a semi-transparent RGBA image
+            img = Image.new("RGBA", (50, 50), (255, 0, 0, 128))
+            img.save(tmp_path, "PNG")
+            with Image.open(tmp_path) as chk:
+                self.assertEqual(chk.mode, "RGBA")
+
+            make_png_opaque(tmp_path)
+
+            with Image.open(tmp_path) as res:
+                self.assertEqual(res.mode, "RGB")
+        finally:
+            if tmp_path.exists():
+                tmp_path.unlink()
+
+    def test_ppt_converter_methods_and_extensions(self):
+        from core.ppt_converter import PPTCOMConverter, SUPPORTED_PPT_EXTENSIONS, collect_ppt_files
+        self.assertIn(".pptm", SUPPORTED_PPT_EXTENSIONS)
+        self.assertIn(".pptx", SUPPORTED_PPT_EXTENSIONS)
+        self.assertIn(".ppt", SUPPORTED_PPT_EXTENSIONS)
+        self.assertTrue(hasattr(PPTCOMConverter, "convert_to_4k_picture_ppt"))
+        self.assertTrue(hasattr(PPTCOMConverter, "export_4k_images"))
+
+        # Test collect_ppt_files ignoring ~$ lock files
+        with tempfile.TemporaryDirectory() as tmpdir:
+            p = Path(tmpdir)
+            (p / "normal.pptx").touch()
+            (p / "macro.pptm").touch()
+            (p / "~$lock.pptx").touch()
+            (p / "ignore.txt").touch()
+
+            collected = collect_ppt_files([p])
+            names = [f.name for f in collected]
+            self.assertIn("normal.pptx", names)
+            self.assertIn("macro.pptm", names)
+            self.assertNotIn("~$lock.pptx", names)
+            self.assertNotIn("ignore.txt", names)
+
+    def test_ppt_tab_paths_and_settings(self):
+        import tkinter as tk
+        from ui.tab_ppt import PPTTab
+        from core.settings import SettingsManager
+
+        # Settings defaults
+        mgr = SettingsManager()
+        self.assertEqual(mgr.get("ppt_convert_mode"), 1)
+        self.assertIn("4000", str(mgr.get("ppt_4k_width")))
+        self.assertTrue(mgr.get("ppt_keep_png"))
+
+        # Verify PPTTab extensions
+        self.assertIn(".pptm", PPTTab.ACCEPTED_EXTENSIONS)
+
+        # Create headless root for Tkinter vars
+        try:
+            root = tk.Tk()
+            root.withdraw()
+            try:
+                tab = PPTTab(root, settings=mgr)
+                test_file = Path("C:/test/sample_deck.pptx")
+
+                # Mode 1: PDF
+                tab.convert_mode.set(1)
+                tab.out_dir_mode.set(1)
+                p1 = tab._get_out_file_path(test_file)
+                self.assertEqual(p1.suffix, ".pdf")
+                self.assertEqual(p1.name, "sample_deck.pdf")
+
+                # Mode 2: 4K Picture PPT
+                tab.convert_mode.set(2)
+                p2 = tab._get_out_file_path(test_file)
+                self.assertEqual(p2.name, "sample_deck_PicturePPT.pptx")
+                self.assertEqual(p2.parent.name, "sample_deck_PicturePPT")
+
+                # Mode 3: 4K Images
+                tab.convert_mode.set(3)
+                p3 = tab._get_out_file_path(test_file)
+                self.assertEqual(p3.name, "sample_deck_4K_Images")
+            finally:
+                root.destroy()
+        except tk.TclError:
+            pass  # Running in non-GUI environment without display
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+

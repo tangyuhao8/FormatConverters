@@ -36,6 +36,9 @@ _DEFAULTS: Dict[str, Any] = {
     'ppt_out_dir_mode': 1,
     'ppt_custom_out_dir': '',
     'ppt_overwrite_mode': False,
+    'ppt_convert_mode': 1,
+    'ppt_4k_width': '4000 (超清推荐)',
+    'ppt_keep_png': True,
 
     # Excel 标签页
     'excel_action_mode': 2,

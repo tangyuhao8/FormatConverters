@@ -195,10 +195,11 @@ class BaseConverterTab(ttk.Frame):
             variable=self.action_mode, value=1,
         ).pack(side='left', padx=3)
 
-        ttk.Radiobutton(
+        self.radio_action_file = ttk.Radiobutton(
             frm_toolbar, text=self.ACTION_LABEL,
             variable=self.action_mode, value=2,
-        ).pack(side='left', padx=3)
+        )
+        self.radio_action_file.pack(side='left', padx=3)
 
         # ── 子类额外选项行 ──
         self._build_extra_options(self)
@@ -609,7 +610,11 @@ class BaseConverterTab(ttk.Frame):
                         if out_file.exists():
                             if do_overwrite:
                                 try:
-                                    out_file.unlink()
+                                    if out_file.is_dir():
+                                        import shutil
+                                        shutil.rmtree(out_file)
+                                    else:
+                                        out_file.unlink()
                                     self._log(f'已删除旧文件：{out_file.name}', 'skip')
                                 except Exception as e:
                                     self._log(
@@ -844,7 +849,7 @@ class BaseConverterTab(ttk.Frame):
         file_path = Path(self.listbox.get(idx))
 
         out_file = self._get_out_file_path(file_path)
-        target_path = out_file if out_file.is_file() else file_path
+        target_path = out_file if out_file.exists() else file_path
 
         if target_path.exists():
             try:

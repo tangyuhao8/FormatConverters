@@ -1,0 +1,34 @@
+Windows 一键制作高清图片 PPT
+============================
+
+【需要】
+Windows 10/11 + 桌面版 Microsoft PowerPoint + Python 3.9+
+初次运行时 BAT 会尝试安装 Python 包 pywin32、Pillow（需要可访问 PyPI）。
+
+【使用】
+1. 下载 ZIP 并解压到同一个文件夹（不要单独取出 BAT）。
+2. 双击“一键转换.bat”，在窗口中选 PPTX（支持多选）。
+   或将 PPTX、PPTM、PPT 文件拖到“一键转换.bat”上。
+   也可将含 PPT 的目录拖到 BAT 上，批量处理该目录中的文件。
+3. 输出目录自动建在原 PPT 旁边：
+   <原文件名>_PicturePPT_<时间戳>\
+       PNG\Slide_001.png ...
+       PicturePPT_HQ.pptx
+
+【默认参数】
+以 4000 像素宽度导出，自动计算高度，保持原稿页面比例；
+用 PowerPoint 自身渲染，透明度在整页 PNG 输出后合成不透明 RGB；
+再用 AddPicture2（禁止插入时压缩）生成新 PPTX；不修改原稿。
+
+【改分辨率】
+在命令行（命令提示符 CMD）中运行：
+  py -3 picture_ppt_converter.py "C:\path\demo.pptx" --width 3840
+
+【注意】
+- 不保留动画、交互和视频。新 PPT 每页只是一张 PNG。
+- 依赖已安装的 PowerPoint，不能仅靠 BAT/Python 在 macOS 或 Linux 原样运行。
+- 如果原始 PPT 打开时，或者 PowerPoint 的 PNG 导出阶段就已经出现黑点，
+  此工具无法神奇修复源图中的损坏；需要先处理源透明图片。
+- 已有 PPT 如果带有宏，将使用禁止宏自动执行的设置打开。
+- 建议在原始 PPT 上关闭图片压缩，避免源图片此前已被压低分辨率。
+- 如果导出图片比请求的分辨率低，控制台会提示实际像素尺寸。

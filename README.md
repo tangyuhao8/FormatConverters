@@ -40,9 +40,12 @@ FormatConverters Studio v3.0 是一个全新升级的、轻量级、高性能且
 - 支持将 Word 格式 (`.docx`, `.doc`) 以及纯文本 (`.txt`) 文件批量导出为 PDF。
 - 智能 Word COM 进程挂载与复用，隐藏模式下静默极速转换。
 
-#### 2. PPT 批量转 PDF
-- 支持将 PowerPoint 演示文稿 (`.pptx`, `.ppt`) 文件批量导出为 PDF。
-- 智能 PPT COM 进程挂载与复用，兼顾大文件稳定性与 OneDrive 重试机制。
+#### 2. PPT 批量转 PDF 与 4K 高清图片版制作 📽️
+- 支持将 PowerPoint 演示文稿 (`.pptx`, `.ppt`, `.pptm`) 批量导出为 PDF。
+- **全新 4K 超高清图片版 PPT 生成**：支持以 4000 像素 / 4K UHD / 8K 分辨率逐页渲染幻灯片为纯净 PNG，并自动构建等比例无压缩的图片版演示文稿 (`_PicturePPT.pptx`)，彻底防止字体缺失、公式变形或排版错乱。
+- **4K 逐页图片批量导出**：支持一键将演示文稿批量导出为逐页 4K 高清 PNG 图片序列。
+- **增强安全性与稳定性**：自动禁用宏执行、消除 PNG 透明通道避免黑点杂斑，并提供 OneDrive 云端缓存重试。
+- 附带 `ppt_image_oneclick` 独立一键转换脚本与批处理工具。
 
 #### 3. Excel 批量转 PDF [v3.0 全新新增] 📊
 - 支持将 Excel 工作簿 (`.xlsx`, `.xls`) 批量导出为 PDF。
@@ -110,8 +113,11 @@ When converting large volumes of documents, conventional tools (like Adobe Acrob
 #### 1. Batch Word to PDF
 - Converts Word documents (`.docx`, `.doc`) and text (`.txt`) to PDF.
 
-#### 2. Batch PPT to PDF
-- Converts PowerPoint presentations (`.pptx`, `.ppt`) to PDF with OneDrive auto-retries.
+#### 2. Batch PPT to PDF & 4K Picture Presentation 📽️
+- Converts PowerPoint presentations (`.pptx`, `.ppt`, `.pptm`) to PDF with OneDrive auto-retries.
+- **4K Ultra-HD Picture PPT Generator**: Exports slides at up to 4K / 8K resolution to pristine PNGs, then reconstructs an uncompressed, distortion-free picture presentation (`_PicturePPT.pptx`) preventing any missing fonts, formula misalignments, or formatting glitches.
+- **4K Slide Image Export**: Batch exports presentations into high-resolution PNG image sequences.
+- Macro execution auto-disabled for security; automatic white background alpha flattening; standalone `ppt_image_oneclick` CLI and batch conversion utility included.
 
 #### 3. Batch Excel to PDF [NEW in v3.0] 📊
 - Converts Excel workbooks (`.xlsx`, `.xls`) to high-quality PDF files.
