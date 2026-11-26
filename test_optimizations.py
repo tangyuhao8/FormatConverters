@@ -13,6 +13,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 # Add project root to sys.path
 PROJECT_ROOT = Path(__file__).resolve().parent
@@ -275,16 +276,35 @@ class TestPackagingAndTheme(unittest.TestCase):
         src = inspect.getsource(_try_set_icon)
         self.assertIn("_MEIPASS", src)
 
-    def test_spec_includes_icon(self):
-        with open(PROJECT_ROOT / "FormatConvertersStudio.spec", "r", encoding="utf-8") as f:
-            spec_content = f.read()
-        self.assertIn("icon.ico", spec_content)
+    def test_build_studio_publishes_to_project_root(self):
+        from build_scripts import build_studio
 
-    def test_build_studio_includes_icon_data(self):
-        with open(PROJECT_ROOT / "build_scripts" / "build_studio.py", "r", encoding="utf-8") as f:
-            build_src = f.read()
-        self.assertIn("--add-data=", build_src)
-        self.assertIn("icon.ico", build_src)
+        self.assertEqual(build_studio.OUTPUT_EXE, PROJECT_ROOT / "FormatConvertersStudio.exe")
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory)
+            exe = project / build_studio.OUTPUT_EXE.name
+            exe.write_bytes(b"previous build")
+            pdf = project / "dist" / "existing.pdf"
+            pdf.parent.mkdir()
+            pdf.write_bytes(b"existing output")
+
+            def build(cmd, *, cwd, check):
+                self.assertEqual(cmd[:3], [sys.executable, "-m", "PyInstaller"])
+                self.assertIn(f"--add-data={project / 'icon.ico'}{os.pathsep}.", cmd)
+                self.assertEqual(cwd, project)
+                self.assertTrue(check)
+                staging = Path(next(arg.split("=", 1)[1] for arg in cmd if arg.startswith("--distpath=")))
+                (staging / exe.name).write_bytes(b"new build")
+
+            with (
+                patch.multiple(build_studio, ROOT_DIR=project, BUILD_DIR=project / "build", OUTPUT_EXE=exe),
+                patch.object(build_studio, "locate_tkdnd", return_value=None),
+                patch.object(build_studio.subprocess, "run", side_effect=build),
+            ):
+                self.assertEqual(build_studio.main(), 0)
+
+            self.assertEqual(exe.read_bytes(), b"new build")
+            self.assertEqual(pdf.read_bytes(), b"existing output")
 
 
 class TestPPT4KIntegration(unittest.TestCase):

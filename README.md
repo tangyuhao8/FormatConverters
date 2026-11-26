@@ -74,7 +74,7 @@ python main.py
 
 ### 🔨 编译为单文件 `.exe` (一键打包)
 
-我们提供了一键打包脚本，能自动打包并部署到 `T:\Software\` 目录下：
+运行打包脚本后，从项目根目录启动生成的 `FormatConvertersStudio.exe`。
 
 ```bash
 python build_scripts/build_studio.py
@@ -124,3 +124,7 @@ When converting large volumes of documents, conventional tools (like Adobe Acrob
 
 #### 4. Batch Plain Text to Markdown
 - Converts text files to Markdown with **Live Preview** and **Smart Chapter Header Detection**.
+
+### Build the standalone Windows executable
+
+Run `python build_scripts/build_studio.py` and launch `FormatConvertersStudio.exe` from the project root.
