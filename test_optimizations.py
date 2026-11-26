@@ -243,6 +243,49 @@ class TestBaseTabInteractionLock(unittest.TestCase):
         self.assertTrue(hasattr(BaseConverterTab, "wait_until_stopped"))
 
 
+class TestCustomOutputDirectory(unittest.TestCase):
+
+    def test_saved_directory_can_be_changed_and_reused_after_cancel(self):
+        import tkinter as tk
+        from core.settings import SettingsManager
+        from ui.tab_word import WordTab
+
+        try:
+            root = tk.Tk()
+        except tk.TclError as error:
+            self.skipTest(f"Tk unavailable: {error}")
+        self.addCleanup(root.destroy)
+        root.withdraw()
+
+        with tempfile.TemporaryDirectory() as directory:
+            previous = Path(directory) / "old" / "output"
+            replacement = Path(directory) / "new" / "output"
+            previous.mkdir(parents=True)
+            replacement.mkdir(parents=True)
+            settings = SettingsManager()
+            settings.set('word_custom_out_dir', str(previous))
+            tab = WordTab(root, settings=settings)
+
+            with patch('ui.base_tab.filedialog.askdirectory', return_value=str(replacement)) as picker:
+                tab.radio_custom_dir.invoke()
+                self.assertEqual(picker.call_args.kwargs['initialdir'], str(previous))
+
+            self.assertEqual(tab._get_out_file_path(Path('input.docx')), replacement / 'input.pdf')
+            self.assertEqual(tab.label_custom_dir.cget('text'), str(replacement))
+
+            with patch('ui.base_tab.filedialog.askdirectory', return_value='') as picker:
+                tab.btn_browse_dir.invoke()
+                self.assertEqual(picker.call_args.kwargs['initialdir'], str(replacement))
+
+            self.assertEqual(tab.out_dir_mode.get(), 2)
+            tab.save_settings()
+            self.assertEqual(settings.get('word_custom_out_dir'), str(replacement))
+
+            tab.radio_source_dir.invoke()
+            self.assertEqual(tab._get_out_file_path(Path('input.docx')), Path('input.pdf'))
+            self.assertTrue(tab.btn_browse_dir.instate(['disabled']))
+
+
 class TestTxtTabRequestID(unittest.TestCase):
     """Verify _preview_request_id and main-thread variable reading in tab_txt.py."""
 

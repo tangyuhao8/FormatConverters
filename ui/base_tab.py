@@ -210,33 +210,28 @@ class BaseConverterTab(ttk.Frame):
 
         ttk.Label(frm_output, text='输出保存：', style='Dim.TLabel').pack(side='left')
 
-        ttk.Radiobutton(
+        self.radio_source_dir = ttk.Radiobutton(
             frm_output, text='源文件目录',
             variable=self.out_dir_mode, value=1,
             command=self._on_out_dir_mode_changed,
-        ).pack(side='left', padx=4)
+        )
+        self.radio_source_dir.pack(side='left', padx=4)
 
-        ttk.Radiobutton(
+        self.radio_custom_dir = ttk.Radiobutton(
             frm_output, text='自定义目录',
             variable=self.out_dir_mode, value=2,
             command=self._on_out_dir_mode_changed,
-        ).pack(side='left', padx=4)
-
-        self.label_custom_dir = ttk.Label(
-            frm_output, text='未选择文件夹', style='Dim.TLabel', width=32, anchor='w',
         )
-        self.label_custom_dir.pack(side='left', padx=4)
+        self.radio_custom_dir.pack(side='left', padx=4)
 
         self.btn_browse_dir = ttk.Button(
-            frm_output, text='浏览...', style='Secondary.TButton',
-            command=self._on_browse_out_dir, state='disabled',
+            frm_output, style='Secondary.TButton', command=self._on_browse_out_dir,
         )
         self.btn_browse_dir.pack(side='left', padx=2)
 
-        # 恢复自定义目录显示
-        if self.custom_out_dir and self.out_dir_mode.get() == 2:
-            self._display_custom_dir(self.custom_out_dir)
-            self.btn_browse_dir.config(state='normal')
+        self.label_custom_dir = ttk.Label(frm_output, style='Dim.TLabel', anchor='w')
+        self.label_custom_dir.pack(side='left', padx=4, fill='x', expand=True)
+        self._sync_output_controls()
 
         # ── 中间区域（默认：文件列表；TXT 子类覆写为分栏布局） ──
         self._build_middle_area(self)
@@ -352,35 +347,37 @@ class BaseConverterTab(ttk.Frame):
             return Path(custom_dir) / in_file.with_suffix(self.OUTPUT_SUFFIX).name
         return in_file.with_suffix(self.OUTPUT_SUFFIX)
 
-    def _display_custom_dir(self, path_str: str) -> None:
-        p = Path(path_str)
-        display_name = p.name if p.name else str(p)
-        if len(display_name) > 25:
-            display_name = display_name[:22] + '...'
-        self.label_custom_dir.config(
-            text=f'📁 {display_name}', foreground=COLORS['accent_light'],
+    def _sync_output_controls(self) -> None:
+        custom_mode = self.out_dir_mode.get() == 2
+        state = 'disabled' if self.is_converting else 'normal'
+        self.radio_source_dir.config(state=state)
+        self.radio_custom_dir.config(state=state)
+        self.btn_browse_dir.config(
+            state=state if custom_mode else 'disabled',
+            text='更改文件夹…' if self.custom_out_dir else '选择文件夹…',
         )
+        self.label_custom_dir.config(text=self.custom_out_dir if custom_mode else '')
 
     def _on_out_dir_mode_changed(self) -> None:
         if self.is_converting:
             return
         if self.out_dir_mode.get() == 2:
-            self.btn_browse_dir.config(state='normal')
-            if not self.custom_out_dir:
-                self._on_browse_out_dir()
+            self._on_browse_out_dir()
         else:
-            self.btn_browse_dir.config(state='disabled')
+            self._sync_output_controls()
 
     def _on_browse_out_dir(self) -> None:
         if self.is_converting:
             return
-        chosen = filedialog.askdirectory(title='选择统一输出保存文件夹')
+        options = {'title': '选择输出文件夹', 'parent': self.winfo_toplevel(), 'mustexist': True}
+        if self.custom_out_dir and Path(self.custom_out_dir).is_dir():
+            options['initialdir'] = self.custom_out_dir
+        chosen = filedialog.askdirectory(**options)
         if chosen:
             self.custom_out_dir = chosen
-            self._display_custom_dir(chosen)
         elif not self.custom_out_dir:
             self.out_dir_mode.set(1)
-            self.btn_browse_dir.config(state='disabled')
+        self._sync_output_controls()
 
     def _make_status_text(self, count: int) -> str:
         dnd = '已启用' if self._dnd_available else '未启用'
@@ -559,7 +556,7 @@ class BaseConverterTab(ttk.Frame):
         # 锁定 UI，显示取消按钮
         self.btn_select.config(state='disabled')
         self.btn_add_folder.config(state='disabled')
-        self.btn_browse_dir.config(state='disabled')
+        self._sync_output_controls()
         self.btn_convert.pack_forget()
         self.btn_cancel.config(state='normal')
         self.btn_cancel.pack(side='left', padx=2, after=self.btn_add_folder)
@@ -743,8 +740,7 @@ class BaseConverterTab(ttk.Frame):
         self.btn_convert.pack(side='left', padx=2, after=self.btn_add_folder)
         self.btn_select.config(state='normal')
         self.btn_add_folder.config(state='normal')
-        if self.out_dir_mode.get() == 2:
-            self.btn_browse_dir.config(state='normal')
+        self._sync_output_controls()
         self._update_button_states()
         self._cancel_event.clear()
 
